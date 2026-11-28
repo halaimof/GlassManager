@@ -14,6 +14,7 @@ from ..geometry.quad import GeometryError, solve_quad
 from ..geometry.shapes import polygon_with_arcs, straight_edges, straight_plus_arc
 from .bom import build_bom
 from .plan import build_plan
+from . import sliding
 from .dims import glass_dims, product_dims
 from .hardware import apply_hardware
 from .library import Library, profile_deduction
@@ -198,6 +199,12 @@ def _profile_layout(p: dict, g: dict, ends: dict, outline, ctx) -> tuple[list[di
     return bands, pieces
 
 
+def _with_sliding(bom: dict, sl_info: dict | None) -> dict:
+    if sl_info:
+        bom["hardware"] = bom["hardware"] + sl_info["bom"]
+    return bom
+
+
 def _seal_checks(glasses: list[dict], ctx) -> None:
     """Уплотнитель с лепестком на боковой кромке: зазор до соседнего стекла той же плоскости,
     нахлёст лепестка на соседнее стекло и предупреждения."""
@@ -365,6 +372,7 @@ def _shape_outline(g: dict, ctx: Ctx):
 
 def resolve(raw_data: dict, lib: Library) -> dict:
     data = normalize(raw_data)
+    sl_state = sliding.prepare(data)
     ctx = Ctx(data, lib)
     meas = effective_measurement(data["measurement"], ctx.warnings)
     if not data["panels"]:
@@ -445,6 +453,7 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         axes_out.append({"id": a["id"], "name": a.get("name") or "Ось", "y": y})
 
     # Обработка
+    sliding.add_ops(data, sl_state, glasses)
     segs_by_glass: dict[str, list[dict]] = {g["id"]: [] for g in glasses}
     for g in glasses:
         segs_by_glass[g["id"]] += resolve_operations(g, data["operations"], axes_y, ctx.warnings)
@@ -500,8 +509,9 @@ def resolve(raw_data: dict, lib: Library) -> dict:
             ctx.warnings.append(f"{g['name']}: крепёж не построен — {e}")
 
     _seal_checks(glasses, ctx)
+    sl_info = sliding.info(data, sl_state, glasses, planes, meas, lib, ctx.warnings)
     try:
-        plan = build_plan(data, glasses, planes, lib, meas)
+        plan = build_plan(data, glasses, planes, lib, meas, sl_info)
         ctx.warnings.extend(plan.get("warnings") or [])
     except Exception as e:  # noqa: BLE001
         plan = None
@@ -531,8 +541,9 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         "axes": axes_out,
         "hardware": hw_out,
         "plan": plan,
+        "sliding": sl_info,
         "dims": product_dims(glasses, planes),
         "warnings": ctx.warnings,
         "errors": ctx.errors,
-        "bom": build_bom(data, glasses, lib, {g["id"]: g for g in glasses}),
+        "bom": _with_sliding(build_bom(data, glasses, lib, {g["id"]: g for g in glasses}), sl_info),
     }

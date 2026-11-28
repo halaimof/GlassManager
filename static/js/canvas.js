@@ -218,6 +218,11 @@ export class CadCanvas {
       if (this.showDims === 'detail' && isSel) detail = { g, dx, dy };
     }
     // размеры рисуются поверх всех стекол
+    // раздвижная: трек на виде спереди
+    if (r.sliding && r.sliding.front_track) {
+      const [tx0, ty0, tx1, ty1] = r.sliding.front_track;
+      root.appendChild(s('rect', { class: 'sl-track', x: tx0, y: -ty1, width: tx1 - tx0, height: ty1 - ty0, ...sw, 'stroke-width': 1, 'pointer-events': 'none' }, s('title', {}, `Трек ${fmt(r.sliding.track_length)} мм`)));
+    }
     if (detail) {
       const { g, dx, dy } = detail;
       root.appendChild(renderDimOps(layoutDims([...g.dims, ...((g.light && g.light.dims) || [])], [0, 0, g.w, g.h], 30 * k, fs, 8 * k), k, dx, dy));
@@ -252,7 +257,7 @@ export class CadCanvas {
         const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
         const vertical = it.plane === 'side';
         const lbl = s('text', { class: 'glabel', x: cx, y: -cy, 'font-size': fs, 'text-anchor': 'middle', 'pointer-events': 'none',
-          transform: vertical ? `rotate(-90 ${cx} ${-cy}) translate(0 ${-fs * 0.8})` : `translate(0 ${-fs * 0.8})` }, it.name);
+          transform: vertical ? `rotate(-90 ${cx} ${-cy}) translate(0 ${-fs * 0.8})` : `translate(0 ${Math.max(...ys) <= 0 ? fs * 1.6 : -fs * 0.8})` }, it.name);
         root.appendChild(lbl);
       } else if (it.kind === 'swing') {
         root.appendChild(s('path', { class: 'plan-swing' + (it.clash ? ' clash' : ''), d: 'M' + it.arc.map(([x, y]) => `${x},${-y}`).join('L'), ...sw, 'stroke-width': 1 }));

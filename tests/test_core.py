@@ -223,6 +223,36 @@ def test_magnet_corner_and_plan_view():
     assert any(it["kind"] == "arrow" for it in sl["items"])
 
 
+def test_sliding_system():
+    """Раздвижная на треке: ширины с перехлёстом, низ 5/10, отверстия, трек, спецификация, сечение, план."""
+    data = tmpl("sliding")
+    assert data["sliding"]["enabled"]
+    data["measurement"] = {"width_top": 1400, "height_left": 2000}
+    data["settings"]["top_mode"] = "fixed"
+    data["settings"]["top_height"] = 2000
+    res = resolve(data, Library())
+    fixed, door = res["glasses"]
+    assert fixed["w"] == pytest.approx(700) and door["w"] == pytest.approx(750)
+    assert fixed["y"] == pytest.approx(5) and door["y"] == pytest.approx(10)
+    assert door["x"] + door["w"] == pytest.approx(1400)
+    assert len(fixed["holes"]) == 2 and fixed["holes"][0]["c"][1] == pytest.approx(fixed["h"] - 65)
+    assert len(door["holes"]) == 4
+    sl = res["sliding"]
+    assert sl["track_length"] == 1400 and sl["overlap"] == pytest.approx(50)
+    names = [r["name"] for r in res["bom"]["hardware"]]
+    assert "Трек 30×10" in names and "Ролик" in names
+    assert sl["section"]["items"] and sl["section"]["dims"]
+    plan = res["plan"]
+    pg = {it["id"]: it for it in plan["items"] if it["kind"] == "glass"}
+    assert max(p[1] for p in pg[door["id"]]["pts"]) == pytest.approx(-35)
+    # 3 крепления при ширине > 1000
+    data["sliding"]["fixed_width"] = "1100"
+    data["measurement"]["width_top"] = 1800
+    assert len(resolve(data, Library())["glasses"][0]["holes"]) == 3
+    data["sliding"]["enabled"] = False
+    assert not resolve(data, Library())["sliding"]
+
+
 def test_manual_override_wins():
     data = tmpl("door_fixed")
     data["panels"][1]["width_override"] = 555.5
@@ -232,6 +262,7 @@ def test_manual_override_wins():
 
 def test_sliding_formulas():
     data = tmpl("sliding")
+    data["sliding"]["enabled"] = False  # старый режим: формулы шаблона
     res = resolve(data, Library())
     st, door = res["glasses"]
     assert st["w"] == 600 and door["w"] == 630
@@ -261,6 +292,7 @@ def test_hole_keeps_offset_from_right_edge_after_resize():
 
 def test_group_mirror_and_repeat():
     data = tmpl("sliding")
+    data["sliding"]["enabled"] = False
     sd = data["panels"][1]
     data["operations"] = [{"id": "g", "panel_id": sd["id"], "type": "group", "mirror": "x",
                            "repeat": {"count": 2, "step": 50, "dir": "v"},

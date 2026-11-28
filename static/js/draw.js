@@ -355,3 +355,26 @@ function magnetSectionSvg(pr, glassT, height) {
   svg.appendChild(g);
   return svg;
 }
+
+// Вертикальное сечение раздвижной системы (схема с разрывом по высоте).
+export function slidingSectionSvg(sec, { height = 300 } = {}) {
+  const [x0, y0, x1, y1] = sec.bbox;
+  const svg = s('svg', { viewBox: `${x0} ${-y1} ${x1 - x0} ${y1 - y0}`, class: 'prof-sec', style: `width:100%;height:${height}px;display:block` });
+  const fs = (y1 - y0) * 0.032;
+  const lw = fs * 0.08;
+  const fill = { glass: '#e8f3f7', track: '#aab4bc', bolt: '#7f8a93', hw: '#5d6d7e', roller: '#d6dbdf', profile: '#aab4bc', guide: '#c8ced3' };
+  const stroke = { glass: '#1f6f8b', roller: '#5d6d7e' };
+  for (const it of sec.items) {
+    if (it.t === 'rect') svg.appendChild(s('rect', { x: it.x0, y: -it.y1, width: it.x1 - it.x0, height: it.y1 - it.y0, fill: fill[it.cls] || '#ccc', stroke: stroke[it.cls] || '#24323c', 'stroke-width': lw * 1.3 }));
+    else svg.appendChild(s('line', { x1: it.p1[0], y1: -it.p1[1], x2: it.p2[0], y2: -it.p2[1], stroke: it.cls === 'floor' ? '#24323c' : '#9aa5ad', 'stroke-width': it.cls === 'floor' ? lw * 3 : lw, 'stroke-dasharray': it.cls === 'break' ? `${fs * 0.5} ${fs * 0.3}` : null }));
+  }
+  const g = s('g', { stroke: '#c0392b', 'stroke-width': lw, fill: '#c0392b', 'font-size': fs, 'font-family': 'inherit' });
+  const { hd, vd } = dimTools(g, fs);
+  for (const d of sec.dims) {
+    if (d.dir === 'v') vd(d.p1[0], d.p1[1], d.p2[1], d.text, d.p1[0] < 0);
+    else hd(d.p1[0], d.p2[0], d.p1[1], d.text);
+  }
+  svg.appendChild(g);
+  for (const l of sec.labels || []) svg.appendChild(s('text', { x: l.p[0], y: -l.p[1], 'font-size': fs * 0.8, fill: '#2c3e50', 'text-anchor': l.anchor || 'start' }, l.text));
+  return svg;
+}

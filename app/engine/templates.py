@@ -92,6 +92,9 @@ def apply_template(data: dict, tmpl: dict) -> dict:
         meas_independent = {k: v for k, v in tmpl["settings"].items()}
         data["settings"].update(meas_independent)
     data["template_id"] = tmpl.get("id")
+    types = {p.get("type") for p in data["panels"]}
+    if "sliding_door" in types and types & {"stationary", "fixed"}:
+        data["sliding"] = {"enabled": True}  # раздвижная система по умолчанию — параметры в «Изделии»
     return normalize(data)
 
 

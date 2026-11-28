@@ -36,7 +36,7 @@ def _hinge_edges(data: dict, lib) -> dict[str, tuple[str, str, str]]:
     return out
 
 
-def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: dict) -> dict:
+def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: dict, sl: dict | None = None) -> dict:
     s = data.get("settings") or {}
     warnings: list[str] = []
     items: list[dict] = []
@@ -75,7 +75,7 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
         T = T_of(g)
         y0 = 0.0
         if g["type"] == "sliding_door":
-            y0 = -(T + SLIDE_OFFSET)
+            y0 = -(T + (sl["glass_gap"] if sl else SLIDE_OFFSET))
         a, b = g["x"], g["x"] + g["w"]
         glass_item(g, _rect(a, y0, b, y0 + T), "front", a, b)
         front_geo[g["id"]] = (a, b, y0, T)
@@ -140,6 +140,18 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
                 hx = W if d < 0 else W - T  # наружу — вправо (x > W), внутрь — в душевую
                 items.append({"kind": "swing", "hinge": [hx, px], "r": w, "from": [hx, px + (w if px == a else -w)],
                               "to": [hx - d * w, px], "id": g["id"], "dir": "in" if d > 0 else "out"})
+
+    # раздвижная: трек на неподвижном стекле (снаружи) и напольная направляющая
+    if sl:
+        tt = float(sl["params"].get("track_t") or 10)
+        items.append({"kind": "profile", "name": f"Трек {sl['track_length']:g} мм", "pts":
+                      _rect(sl["track_x"], -tt, sl["track_x"] + sl["track_length"], 0), "glass_id": sl["fixed_id"]})
+        fg = front_geo.get(sl["fixed_id"])
+        dg = front_geo.get(sl["door_id"])
+        if fg and dg:
+            gx = fg[1] - 70 if sl["door_right"] else fg[0] + 30
+            items.append({"kind": "profile", "name": "Направляющая напольная", "pts":
+                          _rect(gx, dg[2] - 8, gx + 40, dg[2] + dg[3] + 8), "glass_id": sl["door_id"]})
 
     # профили и уплотнители на торцах (сечение в плане)
     for g in glasses:

@@ -1,7 +1,7 @@
 // Панель свойств конструктора. Все производственные значения — точные числа.
 import { h, field, numInput, textInput, selectInput, checkInput, segmented, fmt, uid, clone, promptDlg } from './ui.js';
 import { api, invalidateLib } from './api.js';
-import { profileSectionSvg } from './draw.js';
+import { profileSectionSvg, slidingSectionSvg } from './draw.js';
 
 const EDGE_RU = { left: 'Лево', right: 'Право', top: 'Верх', bottom: 'Низ' };
 const SIDE_KINDS = [['auto', 'Авто'], ['wall', 'Стена'], ['glass', 'Стекло'], ['free', 'Свободный']];
@@ -48,6 +48,7 @@ function productProps(ctx) {
     res.opening && res.opening.W ? h('div.readout',
       h('span', 'Расчётный проём'), h('b', `${fmt(res.opening.W)} × ${fmt(res.opening.H)}`),
       ...res.planes.map((p) => [h('span', `${p.name}: доступно под стекла`), h('b', fmt(p.A))])) : null,
+    data.panels.some((p) => p.type === 'sliding_door') ? slidingSection(ctx) : null,
     sec('Замер проёма, мм',
       h('div.grid3',
         field('Ш. сверху', numInput(m.width_top, mset('width_top'), { key: 'm.wt' })),
@@ -85,6 +86,58 @@ function productProps(ctx) {
     sec('Шаблон и комплект',
       h('div.readout', h('span', 'Конструкция'), h('b', tmpl ? tmpl.name : '—'), h('span', 'Комплект'), h('b', kit ? kit.name : '—')),
       h('div.row', h('button.btn.sm', { onclick: ctx.applyTemplateDlg }, 'Сменить конструкцию…'), h('button.btn.sm', { onclick: ctx.applyKitDlg }, 'Применить комплект…'))));
+}
+
+// ------------------------------------------------------------------ раздвижная система
+const SL_DEF = { fixed_width: 'A / 2', overlap: 50, glass_gap: 35, fixed_bottom: 5, door_bottom: 10, door_top_drop: 0, track_y: 65, track_h: 30, track_t: 10,
+  mount_d: 12, mount_edge: 100, mount_count: 0, roller_y: 40, roller_edge: 80, roller_d: 12, stop_y: 115, stop_d: 10, stop_count: 2, track_length: 'L' };
+function slidingSection(ctx) {
+  const { data, res, change, lists } = ctx;
+  const sl = data.sliding || {};
+  const on = !!sl.enabled;
+  const val = (k) => (sl[k] ?? SL_DEF[k]);
+  const set = (k) => (v) => change((d) => { d.sliding = d.sliding || {}; d.sliding[k] = v; });
+  const num = (k, label, hint) => field(label, numInput(val(k), set(k), { key: 'sl.' + k, unit: 'мм' }), hint);
+  const info = res.sliding;
+  const comp = sl.components || {};
+  const compSel = (key, label, pool) => field(label, selectInput(pool.map((m) => [m.id, m.name]), comp[key], (v) => change((d) => {
+    d.sliding = d.sliding || {}; d.sliding.components = { ...(d.sliding.components || {}), [key]: v };
+  }), { empty: '— без модели (общее название) —' }));
+  return sec('Раздвижная система (трек по неподвижному стеклу)',
+    checkInput(on, (v) => change((d) => { d.sliding = { ...(d.sliding || {}), enabled: v }; }), 'Считать по системе: ширины, низ, отверстия, трек, спецификация'),
+    !on ? h('span.hint', 'Выключено — ширины и положение по формулам стекол, отверстия вручную.') : [
+      info ? h('div.readout',
+        h('span', 'Трек'), h('b', `${fmt(info.track_length)} мм`),
+        h('span', 'Перехлёст двери'), h('b', `${fmt(info.overlap)} мм`)) : null,
+      info ? h('div.sl-section', slidingSectionSvg(info.section, { height: 300 })) : null,
+      h('div.sec-title.small', 'Стекла'),
+      h('div.grid2',
+        field('Ширина неподвижного', textInput(val('fixed_width'), set('fixed_width'), { key: 'sl.fw' }), 'формула: A — доступно, L — проём'),
+        num('overlap', 'Перехлёст двери'),
+        num('glass_gap', 'Между стеклами', 'в плане, чистый'),
+        num('fixed_bottom', 'Низ неподвижного от пола', 'опорный профиль (5)'),
+        num('door_bottom', 'Низ двери от пола', 'направляющая (10)'),
+        num('door_top_drop', 'Дверь ниже верха на')),
+      h('div.sec-title.small', 'Трек и крепления (неподвижное стекло)'),
+      h('div.grid2',
+        num('track_y', 'Ось крепления от верха', '65'),
+        num('mount_d', 'Ø отверстия крепления'),
+        num('mount_edge', 'Крайние крепления от кромок'),
+        field('Креплений', numInput(val('mount_count'), set('mount_count'), { key: 'sl.mc', placeholder: 'авто' }), '0 — авто: 2, шире 1000 мм — 3'),
+        field('Длина трека', textInput(val('track_length'), set('track_length'), { key: 'sl.tl' }), 'формула: L — проём, Ws/Wd — ширины стекол'),
+        num('track_h', 'Трек: высота'), num('track_t', 'Трек: толщина')),
+      h('div.sec-title.small', 'Дверь: ролики и ограничители'),
+      h('div.grid2',
+        num('roller_y', 'Ось роликов от верха двери'), num('roller_edge', 'Ролики от кромок двери'),
+        num('roller_d', 'Ø отверстия ролика'),
+        num('stop_y', 'Ограничитель от верха двери'), num('stop_d', 'Ø отверстия ограничителя'),
+        field('Ограничителей', numInput(val('stop_count'), set('stop_count'), { key: 'sl.sc' }))),
+      h('div.sec-title.small', 'Модели из базы (для спецификации)'),
+      compSel('track', 'Трек', [...lists.profiles, ...lists.hardware]),
+      compSel('roller', 'Ролик', lists.hardware), compSel('stop', 'Ограничитель', lists.hardware),
+      compSel('mount', 'Крепление трека', lists.hardware), compSel('guide', 'Направляющая', lists.hardware),
+      h('span.hint', 'Низ неподвижного стекла можно задать и профилем на кромке «Низ» (например опорный 2756-5) — тогда берётся вычет профиля.'),
+    ]);
 }
 
 const COLORS = ['Прозрачное', 'Осветлённое', 'Бронза', 'Графит', 'Матовое', 'Зеркало серебро', 'Зеркало бронза', 'Зеркало графит'];

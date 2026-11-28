@@ -719,6 +719,83 @@ def plan_page(doc: Doc, product: dict, res: dict):
     doc.add(size, page)
 
 
+SL_FILL = {"glass": GLASS_FILL, "track": colors.HexColor("#aab4bc"), "bolt": colors.HexColor("#7f8a93"),
+           "hw": colors.HexColor("#5d6d7e"), "roller": colors.HexColor("#d6dbdf"), "profile": colors.HexColor("#aab4bc"),
+           "guide": colors.HexColor("#c8ced3")}
+
+
+def sliding_page(doc: Doc, product: dict, res: dict):
+    """Раздвижная система: вертикальное сечение (схема) и параметры монтажа."""
+    sl = res.get("sliding")
+    if not sl:
+        return
+    size = landscape(A4)
+    sec, P = sl["section"], sl["params"]
+
+    def page(c, sz):
+        W, H = sz
+        y = doc.header(c, sz, "Раздвижная система: сечение", product.get("name") or "")
+        v = View(tuple(sec["bbox"]), (20 * mm, 20 * mm, 120 * mm, y - 26 * mm))
+        for it in sec["items"]:
+            if it["t"] == "rect":
+                x0, y0 = v.p(it["x0"], it["y0"])
+                x1, y1 = v.p(it["x1"], it["y1"])
+                c.setFillColor(SL_FILL.get(it["cls"], LINE))
+                c.setStrokeColor(ACCENT if it["cls"] == "glass" else INK)
+                c.setLineWidth(0.5)
+                c.rect(x0, y0, x1 - x0, y1 - y0, stroke=1, fill=1)
+            else:
+                c.setStrokeColor(INK if it["cls"] == "floor" else MUTED)
+                c.setLineWidth(1.2 if it["cls"] == "floor" else 0.4)
+                if it["cls"] == "break":
+                    c.setDash(3, 2)
+                c.line(*v.p(*it["p1"]), *v.p(*it["p2"]))
+                c.setDash()
+        c.setStrokeColor(CUT)
+        c.setFillColor(CUT)
+        c.setLineWidth(0.4)
+        c.setFont(doc.F, 7.5)
+        for d in sec["dims"]:
+            (ax, ay), (bx, by) = v.p(*d["p1"]), v.p(*d["p2"])
+            c.line(ax, ay, bx, by)
+            if d["dir"] == "v":
+                c.line(ax - 1.2 * mm, ay, ax + 1.2 * mm, ay)
+                c.line(bx - 1.2 * mm, by, bx + 1.2 * mm, by)
+                c.saveState()
+                c.translate(ax - 1.3 * mm if d["p1"][0] < 0 else ax + 3 * mm, (ay + by) / 2)
+                c.rotate(90)
+                c.drawCentredString(0, 0, d["text"])
+                c.restoreState()
+            else:
+                c.line(ax, ay - 1.2 * mm, ax, ay + 1.2 * mm)
+                c.line(bx, by - 1.2 * mm, bx, by + 1.2 * mm)
+                c.drawCentredString((ax + bx) / 2, ay + 1.3 * mm, d["text"])
+        c.setFillColor(INK)
+        c.setFont(doc.F, 7)
+        for lb in sec.get("labels") or []:
+            (c.drawRightString if lb.get("anchor") == "end" else c.drawString)(*v.p(*lb["p"]), lb["text"])
+        rows = [("Трек, длина", f"{n(sl['track_length'])} мм"), ("Перехлёст двери", f"{n(sl['overlap'])} мм"),
+                ("Между стеклами", f"{n(P['glass_gap'])} мм"),
+                ("Низ неподвижного / двери от пола", f"{n(P['fixed_bottom'])} / {n(P['door_bottom'])} мм"),
+                ("Крепления трека: ось от верха / Ø / от кромок", f"{n(P['track_y'])} / {n(P['mount_d'])} / {n(P['mount_edge'])} мм"),
+                ("Ролики: ось от верха двери / Ø / от кромок", f"{n(P['roller_y'])} / {n(P['roller_d'])} / {n(P['roller_edge'])} мм"),
+                ("Ограничители: от верха / Ø / шт", f"{n(P['stop_y'])} / {n(P['stop_d'])} / {n(P['stop_count'])}")]
+        ty = y - 6 * mm
+        for label, val in rows:
+            c.setFont(doc.F, 9)
+            c.setFillColor(MUTED)
+            c.drawString(150 * mm, ty, label)
+            c.setFont(doc.FB, 9.5)
+            c.setFillColor(INK)
+            c.drawRightString(W - 15 * mm, ty, val)
+            ty -= 7.5 * mm
+        c.setFont(doc.F, 7.5)
+        c.setFillColor(MUTED)
+        c.drawString(150 * mm, ty - 2 * mm, "Схема не в масштабе по высоте (разрыв). Отверстия — на листах стекол.")
+
+    doc.add(size, page)
+
+
 def glass_sheet(doc: Doc, product: dict, res: dict, g: dict, part_no: str):
     size = landscape(A4)
 
@@ -1025,6 +1102,7 @@ def build_pdf(order: dict, products: list[dict], resolved: dict[str, dict], comp
             overview_page(doc, p, res)
             if any(g.get("type") != "mirror" for g in res.get("glasses") or []):
                 plan_page(doc, p, res)
+            sliding_page(doc, p, res)
             pre = f"{pi}." if multi else ""
             _paged_table(doc, "Спецификация стекол", p.get("name") or "", GLASS_COLS, _glass_rows(res["bom"], pre),
                          "Стекла не заданы")
@@ -1051,6 +1129,8 @@ def build_pdf(order: dict, products: list[dict], resolved: dict[str, dict], comp
             profiles_sheet(doc, prof_rows, f"Заказ №{order.get('number') or '—'}")
         for pi, p in enumerate(products, 1):
             res = resolved[p["id"]]
+            if not client:
+                sliding_page(doc, p, res)
             for g in res["glasses"]:
                 part = f"{order.get('number') or '0'}-{pi}-{g['pos']}"
                 glass_sheet(doc, p, res, g, part)

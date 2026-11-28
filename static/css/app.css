@@ -406,3 +406,5 @@ svg.cad-svg .plan-prof.magnet { fill: #fdcb6e; stroke: #b07d12; }
 .seg-mini .btn:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
 svg.cad-svg .plan-swing.clash { stroke: #c0392b; }
 svg.cad-svg .plan-clash { fill: #e74c3c; fill-opacity: .45; stroke: #c0392b; }
+svg.cad-svg .sl-track { fill: #8a96a0; fill-opacity: .55; stroke: #3d4a54; }
+.sl-section { border: 1px solid var(--line); border-radius: 6px; background: #fbfcfd; padding: 4px; margin: 6px 0; }
