@@ -176,6 +176,10 @@ export class CadCanvas {
         }
         if (L.sensor) gg.appendChild(s('circle', { class: 'sensor', cx: L.sensor.c[0] + dx, cy: -(L.sensor.c[1] + dy), r: L.sensor.r, ...sw, 'stroke-width': 1.2, 'pointer-events': 'none' }));
       }
+      if (g.back) {
+        for (const m of g.back.mounts || []) gg.appendChild(s('rect', { class: 'mount', x: m.c[0] - m.w / 2 + dx, y: -(m.c[1] + m.h / 2 + dy), width: m.w, height: m.h, ...sw, 'stroke-width': 1, 'pointer-events': 'none' }));
+        if (g.back.wire) gg.appendChild(s('circle', { class: 'wire', cx: g.back.wire.c[0] + dx, cy: -(g.back.wire.c[1] + dy), r: Math.max(g.back.wire.r, 6 * k), ...sw, 'stroke-width': 1.4, 'pointer-events': 'none' }));
+      }
       // подписи
       const cx = dx + g.w / 2, cy = -(dy + g.h * 0.55);
       gg.appendChild(s('text', { class: 'glabel', x: cx, y: cy, 'font-size': fs * 1.15, 'text-anchor': 'middle', 'pointer-events': 'none' }, `${g.pos}. ${g.name}`));

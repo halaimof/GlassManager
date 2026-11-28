@@ -147,6 +147,7 @@ function glassProps(ctx, id) {
       h('span.hint', 'Вычет — точное значение зазора/посадки на эту кромку (мм). Пусто — по профилю, фурнитуре и правилам зазоров.')),
     shapeSection(p, set),
     lightSection(p, g, set),
+    p.type === 'mirror' || (p.light && p.light.enabled) || p.back ? backSection(p, set) : null,
     sec('Стекло',
       h('div.grid2',
         field('Толщина', numInput(p.thickness, (v) => set((x) => { x.thickness = v; }), { placeholder: String(data.settings.thickness), key: 'p.t' })),
@@ -227,6 +228,38 @@ function shapeSection(p, set) {
     body.push(h('span.hint', 'Ширина и высота — из расчёта проёма или вручную.'));
   }
   return sec('Форма', ...body);
+}
+
+const MOUNT_TYPES = [['bracket', 'Кронштейн'], ['hook', 'Крючок / петля'], ['pad', 'Клеевое крепление'], ['rail', 'Шина / профиль']];
+function backSection(p, set) {
+  const B = p.back || {};
+  const mounts = B.mounts || [];
+  const wire = B.wire || {};
+  const upd = (fn) => set((x) => { x.back = { mounts: [], wire: { enabled: false, d: 10, x: { ref: 'center', value: 0 }, y: { ref: 'top', value: 100 }, note: '' }, note: '', ...(x.back || {}) }; fn(x.back); });
+  const yRefs = Y_REFS.filter((r) => !['axis', 'abs'].includes(r[0]));
+  const xRefs = X_REFS.filter((r) => r[0] !== 'abs');
+  return sec('Крепёж и вывод провода (вид сзади)',
+    h('span.hint', 'Положения — по виду сзади (как размечают на обороте): «от левого края» — левый край на виде сзади. Размеры до центров.'),
+    ...mounts.map((m, i) => h('div.item-row',
+      h('div.row', selectInput(MOUNT_TYPES, m.type || 'bracket', (v) => upd((b) => { b.mounts[i].type = v; })),
+        h('button.icon-btn.right', { title: 'Удалить', onclick: () => upd((b) => { b.mounts.splice(i, 1); }) }, '×')),
+      h('div.grid2',
+        field('Ширина', numInput(m.w ?? 60, (v) => upd((b) => { b.mounts[i].w = v; }), { key: `bm${i}.w`, unit: 'мм' })),
+        field('Высота', numInput(m.h ?? 20, (v) => upd((b) => { b.mounts[i].h = v; }), { key: `bm${i}.h`, unit: 'мм' }))),
+      field('Центр по X', refEditor(m.x || { ref: 'left', value: 150 }, xRefs, (v) => upd((b) => { b.mounts[i].x = v; }), [], `bm${i}.x`)),
+      field('Центр по Y', refEditor(m.y || { ref: 'top', value: 150 }, yRefs, (v) => upd((b) => { b.mounts[i].y = v; }), [], `bm${i}.y`)))),
+    h('div.row',
+      h('button.btn.sm', { onclick: () => upd((b) => { b.mounts.push({ type: 'bracket', w: 60, h: 20, x: { ref: 'left', value: 150 }, y: { ref: 'top', value: 150 } }); }) }, '+ Крепёж'),
+      h('button.btn.sm', { onclick: () => upd((b) => { b.mounts = [
+        { type: 'bracket', w: 60, h: 20, x: { ref: 'left', value: 150 }, y: { ref: 'top', value: 150 } },
+        { type: 'bracket', w: 60, h: 20, x: { ref: 'right', value: 150 }, y: { ref: 'top', value: 150 } }]; }) }, 'Схема: 2 кронштейна сверху')),
+    checkInput(wire.enabled, (v) => upd((b) => { b.wire = { ...(b.wire || {}), enabled: v }; }), 'Вывод провода'),
+    wire.enabled ? h('div.col',
+      field('Диаметр отверстия/зоны', numInput(wire.d ?? 10, (v) => upd((b) => { b.wire.d = v; }), { key: 'bw.d', unit: 'мм' })),
+      field('Центр по X', refEditor(wire.x || { ref: 'center', value: 0 }, xRefs, (v) => upd((b) => { b.wire.x = v; }), [], 'bw.x')),
+      field('Центр по Y', refEditor(wire.y || { ref: 'top', value: 100 }, yRefs, (v) => upd((b) => { b.wire.y = v; }), [], 'bw.y')),
+      field('Примечание к проводу', textInput(wire.note, (v) => upd((b) => { b.wire.note = v; }), { placeholder: 'провод 1,5 м, вилка' }))) : null,
+    field('Примечание к креплению', textInput(B.note, (v) => upd((b) => { b.note = v; }), { placeholder: 'крепёж в комплекте' })));
 }
 
 function lightSection(p, g, set) {

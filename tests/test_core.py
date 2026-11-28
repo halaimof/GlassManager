@@ -489,3 +489,26 @@ def test_mirror_with_light_and_cabinet_cutout():
     doc = ezdxf.read(io.StringIO(raw.decode("utf-8")))
     layers = {e.dxf.layer for e in doc.modelspace()}
     assert {"MATTE", "LED", "GLASS"} <= layers
+
+
+def test_mirror_back_mounts_and_wire():
+    p = {"id": "m", "name": "Зеркало", "type": "mirror", "width": {"mode": "value", "value": 800}, "height_override": 1200,
+         "edges": {k: {"kind": "free"} for k in ("left", "right", "top", "bottom")},
+         "back": {"mounts": [{"type": "bracket", "w": 60, "h": 20, "x": {"ref": "left", "value": 150}, "y": {"ref": "top", "value": 150}},
+                             {"type": "bracket", "w": 60, "h": 20, "x": {"ref": "right", "value": 150}, "y": {"ref": "top", "value": 150}}],
+                  "wire": {"enabled": True, "d": 10, "x": {"ref": "left", "value": 100}, "y": {"ref": "top", "value": 300}}}}
+    res = resolve({"panels": [p]}, Library())
+    g = res["glasses"][0]
+    B = g["back"]
+    assert not res["warnings"]
+    # по виду сзади X=150 от левого края = с лица 800-150
+    assert B["mounts"][0]["back_c"] == [150, 1050] and B["mounts"][0]["c"] == [650, 1050]
+    assert B["wire"]["c"] == [700, 900]
+    texts = [d["text"] for d in B["dims"]]
+    assert {"100", "150", "900"} <= set(texts)  # X: 100 до провода, 150 до кронштейнов; Y снизу: 900 до провода
+    doc = ezdxf.read(io.StringIO(glass_dxf(g).decode("utf-8")))
+    assert "BACK" in {e.dxf.layer for e in doc.modelspace()}
+    # крепёж вне фигурного стекла — предупреждение
+    p2 = dict(p, height_override=2500, shape={"type": "straight_arc", "H": 2500, "R": 1857, "W": 1245})
+    res2 = resolve({"panels": [p2]}, Library())
+    assert any("вне стекла" in w for w in res2["warnings"])

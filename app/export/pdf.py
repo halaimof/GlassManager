@@ -591,18 +591,25 @@ def draw_light_front(c, v, L, mirror_w=None):
         c.setDash()
 
 
+MOUNT_FILL = colors.HexColor("#5d6d7e")
+WIRE_COL = colors.HexColor("#8e44ad")
+
+
 def glass_back_sheet(doc: "Doc", product: dict, res: dict, g: dict, part_no: str):
-    """Вид сзади (зеркально): контур, вырезы, линия светодиодной ленты, зона матирования."""
+    """Вид сзади (зеркально): контур, вырезы, лента, зона матирования, крепёж, вывод провода."""
     size = landscape(A4)
     w = g["w"]
+    L = g.get("light")
+    B = g.get("back")
 
     def page(c, sz):
         W, H = sz
         y = doc.header(c, sz, f"Деталь {part_no} — вид сзади", f"{product.get('name') or ''} · зеркально, обратная сторона")
-        box = (15 * mm, 24 * mm, W - 30 * mm, y - 28 * mm)
+        box = (15 * mm, 30 * mm, W - 30 * mm, y - 34 * mm)
         bbox = (0, 0, g["w"], g["h"])
         dims = [{"t": "lin", "dir": "h", "p1": [0, 0], "p2": [w, 0], "side": "bottom", "level": 1, "text": n(w), "overall": True},
                 {"t": "lin", "dir": "v", "p1": [0, 0], "p2": [0, g["h"]], "side": "left", "level": 1, "text": n(g["h"]), "overall": True}]
+        dims += (B or {}).get("dims") or []
         v = View(bbox, box)
         for _ in range(4):
             S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
@@ -615,36 +622,73 @@ def glass_back_sheet(doc: "Doc", product: dict, res: dict, g: dict, part_no: str
         mg["inner"] = [[transform_seg(sg, lambda p: (w - p[0], p[1]), True) for sg in ch] for ch in g.get("inner", [])]
         mg["open"] = []
         draw_glass_details(c, v, mg, lw=0.7)
-        L = g["light"]
-        draw_light_front(c, v, L, mirror_w=w)
-        c.setStrokeColor(LED_LINE)
-        c.setLineWidth(1.6)
-        c.setDash(5, 2)
-        for pl in L.get("led") or []:
-            pts = [v.p(w - x, yy) for x, yy in pl]
-            for a, b in zip(pts, pts[1:]):
-                c.line(*a, *b)
-        c.setDash()
+        if L:
+            draw_light_front(c, v, L, mirror_w=w)
+            c.setStrokeColor(LED_LINE)
+            c.setLineWidth(1.6)
+            c.setDash(5, 2)
+            for pl in L.get("led") or []:
+                pts = [v.p(w - x, yy) for x, yy in pl]
+                for a, b in zip(pts, pts[1:]):
+                    c.line(*a, *b)
+            c.setDash()
+        if B:
+            for m in B["mounts"]:
+                (bx, by), mw, mh = m["back_c"], m["w"], m["h"]
+                x0, y0 = v.p(bx - mw / 2, by - mh / 2)
+                c.setFillColor(MOUNT_FILL)
+                c.setStrokeColor(INK)
+                c.setLineWidth(0.5)
+                c.rect(x0, y0, max(mw * v.s, 1.5), max(mh * v.s, 1.5), stroke=1, fill=1)
+            if B.get("wire"):
+                (wx, wy), wr = B["wire"]["back_c"], B["wire"]["r"]
+                px, py = v.p(wx, wy)
+                c.setStrokeColor(WIRE_COL)
+                c.setLineWidth(1)
+                c.circle(px, py, max(wr * v.s, 2), stroke=1, fill=0)
+                c.line(px - 3 * mm, py, px + 3 * mm, py)
+                c.line(px, py - 3 * mm, px, py + 3 * mm)
+                c.setFillColor(WIRE_COL)
+                c.setFont(doc.F, 7)
+                c.drawRightString(px - 3.5 * mm, py + 1.5 * mm, "вывод провода")
         draw_dims(c, v, layout_dims(dims, bbox, S, th, al), doc.F, DIM_PT)
         # легенда
         c.setFont(doc.F, 8)
-        yy = 18 * mm
-        c.setStrokeColor(LED_LINE)
-        c.setLineWidth(1.6)
-        c.setDash(5, 2)
-        c.line(15 * mm, yy + 1, 25 * mm, yy + 1)
-        c.setDash()
-        c.setFillColor(INK)
-        c.drawString(27 * mm, yy, f"светодиодная лента: {L['where']}, отступ оси от края {n(L['led_off'])} мм, длина ≈ "
-                     + f"{L['led_length'] / 1000:.2f} м".replace(".", ","))
-        if L.get("band"):
-            c.setFillColor(BAND_FILL)
-            c.setStrokeColor(BAND_LINE)
-            c.rect(150 * mm, yy - 0.5, 8 * mm, 3 * mm, stroke=1, fill=1)
+        yy = 24 * mm
+        if L:
+            c.setStrokeColor(LED_LINE)
+            c.setLineWidth(1.6)
+            c.setDash(5, 2)
+            c.line(15 * mm, yy + 1, 25 * mm, yy + 1)
+            c.setDash()
             c.setFillColor(INK)
-            c.drawString(160 * mm, yy, f"зона полосы с лица ({n(L['stripe_w'])} мм) — снятие амальгамы / матирование")
+            c.drawString(27 * mm, yy, f"светодиодная лента: {L['where']}, отступ оси от края {n(L['led_off'])} мм, длина ≈ "
+                         + f"{L['led_length'] / 1000:.2f} м".replace(".", ","))
+            if L.get("band"):
+                c.setFillColor(BAND_FILL)
+                c.setStrokeColor(BAND_LINE)
+                c.rect(160 * mm, yy - 0.5, 8 * mm, 3 * mm, stroke=1, fill=1)
+                c.setFillColor(INK)
+                c.drawString(170 * mm, yy, f"зона полосы с лица ({n(L['stripe_w'])} мм) — снятие амальгамы / матирование")
+            yy -= 4.5 * mm
+        if B:
+            parts = []
+            kinds: dict[str, list] = {}
+            for m in B["mounts"]:
+                kinds.setdefault(m["type_name"], []).append(m)
+            for name, ms in kinds.items():
+                parts.append(f"{name} {n(ms[0]['w'])}×{n(ms[0]['h'])} — {len(ms)} шт")
+            if B.get("wire"):
+                parts.append(f"вывод провода Ø{n(B['wire']['r'] * 2)}" + (f" ({B['wire']['note']})" if B["wire"].get("note") else ""))
+            if B.get("note"):
+                parts.append(B["note"])
+            c.setFillColor(MOUNT_FILL)
+            c.rect(15 * mm, yy - 0.5, 8 * mm, 3 * mm, stroke=0, fill=1)
+            c.setFillColor(INK)
+            c.drawString(27 * mm, yy, _clip(c, "Крепёж: " + "; ".join(parts) + ". Размеры — до центров, по виду сзади.", doc.F, 8, W - 45 * mm))
+            yy -= 4.5 * mm
         c.setFillColor(MUTED)
-        c.drawString(15 * mm, yy - 4.5 * mm, "Вид сзади зеркальный: левая сторона на этом листе — правая сторона изделия с лица.")
+        c.drawString(15 * mm, yy, "Вид сзади зеркальный: левая сторона на этом листе — правая сторона изделия с лица.")
 
     doc.add(size, page)
 
@@ -752,7 +796,7 @@ def build_pdf(order: dict, products: list[dict], resolved: dict[str, dict], comp
             for g in res["glasses"]:
                 part = f"{order.get('number') or '0'}-{pi}-{g['pos']}"
                 glass_sheet(doc, p, res, g, part)
-                if g.get("light"):
+                if g.get("light") or g.get("back"):
                     glass_back_sheet(doc, p, res, g, part)
             # узлы крупным планом — только у изделий с включённой галочкой
             if ((p.get("data") or {}).get("settings") or {}).get("node_details"):

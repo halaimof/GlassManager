@@ -364,3 +364,5 @@ svg.cad-svg .sensor { fill: none; stroke: #b8901c; stroke-dasharray: 4 3; }
   .cad-toolbar .title { flex-basis: 100%; order: -1; }
   .page-head h1 { font-size: 19px; }
 }
+svg.cad-svg .mount { fill: #5d6d7e; fill-opacity: .25; stroke: #5d6d7e; stroke-dasharray: 4 2; }
+svg.cad-svg .wire { fill: none; stroke: #8e44ad; stroke-dasharray: 3 2; }

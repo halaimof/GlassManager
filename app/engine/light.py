@@ -136,3 +136,55 @@ def compute_light(g: dict, cfg: dict, axes: dict) -> dict | None:
             {"t": "lin", "dir": "v", "p1": [cx, 0], "p2": [cx, cy], "side": "right", "level": 3, "text": fmt(cy)},
         ]
     return out
+
+
+MOUNT_TYPES = {"bracket": "Кронштейн", "hook": "Крючок / петля", "pad": "Клеевое крепление", "rail": "Шина / профиль"}
+
+
+def compute_back(g: dict, cfg: dict | None) -> dict | None:
+    """Крепёж и вывод провода на обратной стороне. Положения задаются ПО ВИДУ СЗАДИ
+    (как размечают на обороте зеркала); в результате — и координаты с лица (для DXF/холста),
+    и размеры в координатах вида сзади (для листа «вид сзади»)."""
+    if not cfg:
+        return None
+    from .dims import fmt
+
+    w, h = g["w"], g["h"]
+    mounts_cfg = [m for m in (cfg.get("mounts") or []) if m]
+    wire_cfg = cfg.get("wire") or {}
+    if not mounts_cfg and not wire_cfg.get("enabled"):
+        return None
+    out = {"mounts": [], "wire": None, "dims": [], "note": cfg.get("note") or ""}
+    feats = []  # (x, y) в координатах вида сзади
+    for m in mounts_cfg:
+        bx = resolve_x(m.get("x") or {"ref": "left", "value": 150}, w)
+        by = resolve_y(m.get("y") or {"ref": "top", "value": 150}, h, 0, {})
+        mw, mh = float(m.get("w") or 60), float(m.get("h") or 20)
+        out["mounts"].append({"c": [round(w - bx, 2), round(by, 2)], "back_c": [round(bx, 2), round(by, 2)],
+                              "w": mw, "h": mh, "type": m.get("type") or "bracket",
+                              "type_name": MOUNT_TYPES.get(m.get("type") or "bracket", "Крепёж")})
+        feats.append((bx, by))
+    if wire_cfg.get("enabled"):
+        bx = resolve_x(wire_cfg.get("x") or {"ref": "center", "value": 0}, w)
+        by = resolve_y(wire_cfg.get("y") or {"ref": "top", "value": 100}, h, 0, {})
+        out["wire"] = {"c": [round(w - bx, 2), round(by, 2)], "back_c": [round(bx, 2), round(by, 2)],
+                       "r": float(wire_cfg.get("d") or 10) / 2, "note": wire_cfg.get("note") or ""}
+        feats.append((bx, by))
+    # проверка: крепёж и вывод провода должны быть на стекле (фигурные зеркала, вырезы)
+    from shapely.geometry import Point as _P
+    G = contour_polygon(g["contour"])
+    out["outside"] = []
+    for m in out["mounts"]:
+        if not G.contains(_P(*m["c"])):
+            out["outside"].append(f"{m['type_name']} (по виду сзади X {fmt(m['back_c'][0])}, Y {fmt(m['back_c'][1])})")
+    if out["wire"] and not G.contains(_P(*out["wire"]["c"])):
+        out["outside"].append("вывод провода")
+    xs = sorted({round(x, 2) for x, _ in feats if 0.05 < x < w - 0.05})
+    ys = sorted({round(y, 2) for _, y in feats if 0.05 < y < h - 0.05})
+    for a, b in zip([0.0] + xs, xs + [w]):
+        if xs:
+            out["dims"].append({"t": "lin", "dir": "h", "p1": [a, h], "p2": [b, h], "side": "top", "level": 1, "text": fmt(b - a)})
+    for a, b in zip([0.0] + ys, ys + [h]):
+        if ys:
+            out["dims"].append({"t": "lin", "dir": "v", "p1": [w, a], "p2": [w, b], "side": "right", "level": 1, "text": fmt(b - a)})
+    return out

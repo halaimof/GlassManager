@@ -22,6 +22,7 @@ LAYERS = {
     "AUX": 8,     # серый
     "MATTE": 30,  # оранжевый — матирование / снятие амальгамы (подсветка зеркала), сенсор
     "LED": 6,     # пурпурный — ось светодиодной ленты (вид сзади, справочно)
+    "BACK": 9,    # крепёж и вывод провода на обороте (в координатах с лица, справочно)
 }
 
 
@@ -80,6 +81,16 @@ def draw_glass(msp, g: dict, dx: float = 0.0, dy: float = 0.0, with_dims: bool =
             msp.add_circle((sx + dx, sy + dy), sr, dxfattribs={"layer": "MATTE"})
         for pl in L.get("led") or []:
             msp.add_lwpolyline([(x + dx, y + dy) for x, y in pl], dxfattribs={"layer": "LED"})
+    Bk = g.get("back")
+    if Bk:
+        for m in Bk.get("mounts") or []:
+            (cx, cy), mw, mh = m["c"], m["w"], m["h"]
+            msp.add_lwpolyline([(cx - mw / 2 + dx, cy - mh / 2 + dy), (cx + mw / 2 + dx, cy - mh / 2 + dy),
+                                (cx + mw / 2 + dx, cy + mh / 2 + dy), (cx - mw / 2 + dx, cy + mh / 2 + dy)],
+                               close=True, dxfattribs={"layer": "BACK"})
+        if Bk.get("wire"):
+            (cx, cy), r = Bk["wire"]["c"], Bk["wire"]["r"]
+            msp.add_circle((cx + dx, cy + dy), r, dxfattribs={"layer": "BACK"})
     w, h = g["w"], g["h"]
     th = max(12.0, min(40.0, max(w, h) * 0.018))
     S = th * 3.2

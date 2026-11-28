@@ -14,7 +14,7 @@ from .bom import build_bom
 from .dims import glass_dims, product_dims
 from .hardware import apply_hardware
 from .library import Library, profile_deduction
-from .light import compute_light, edge_names
+from .light import compute_back, compute_light, edge_names
 from .model import PANEL_TYPES, normalize
 from .operations import resolve_operations
 
@@ -376,6 +376,13 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         except Exception as e:  # noqa: BLE001 — подсветка не должна ломать расчёт стекла
             g["light"] = None
             ctx.warnings.append(f"{g['name']}: подсветка не построена — {e}")
+        try:
+            g["back"] = compute_back(g, g["panel"].get("back"))
+            for what in (g["back"] or {}).get("outside") or []:
+                ctx.warnings.append(f"{g['name']}: {what} — вне стекла, проверьте положение")
+        except Exception as e:  # noqa: BLE001
+            g["back"] = None
+            ctx.warnings.append(f"{g['name']}: крепёж не построен — {e}")
 
     for i, g in enumerate(glasses, 1):
         g["pos"] = i
