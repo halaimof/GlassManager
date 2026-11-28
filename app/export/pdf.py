@@ -323,12 +323,157 @@ def draw_dims(c, v: View, ops, font, size=7.5):
 
 
 # ------------------------------------------------------------------ страницы
-def _hw_rows(bom):
+def _hw_rows(bom, hw=None):
     rows = []
-    for i, r in enumerate(bom["hardware"], 1):
+    for i, r in enumerate(hw if hw is not None else bom["hardware"], 1):
+        note = r["note"] or ""
+        qty = n(r["qty"])
+        if r.get("kind") == "profile":
+            cuts = " + ".join(n(p["len"]) for p in r["pieces"])
+            if r.get("plan"):
+                qty = f"{r['qty']} хл."
+                note = f"отрезки {cuts}; раскрой — лист «Профили»"
+            else:
+                qty, note = "м.п.", f"длина хлыста не задана; отрезки {cuts}"
         rows.append([str(i), r["manufacturer"] or "—", r["article"] or "—", r["name"], r["color"] or "—",
-                     n(r["qty"]), n(r["length"]) if r.get("length") else "—", r["note"] or ""])
+                     qty, n(r["length"]) if r.get("length") else "—", note])
     return rows
+
+
+def _section_drawing(c, doc, sec, x0, y0, w, h):
+    """Сечение профиля со стеклом в рамке w×h (точки), размеры в мм."""
+    gx = [p[0] for p in sec["glass"]]
+    span_x = max(gx) + 4
+    span_y = sec["H"]
+    k = min((w - 18 * mm) / span_x, (h - 26 * mm) / span_y)
+    ox, oy = x0 + 12 * mm, y0 + 14 * mm + (h - 26 * mm - span_y * k) / 2
+    P = lambda x, y: (ox + x * k, oy + y * k)  # noqa: E731
+    # стена
+    c.setFillColor(colors.HexColor("#e3e6e9"))
+    c.setStrokeColor(MUTED)
+    c.setLineWidth(0.4)
+    c.rect(ox - 5 * mm, oy - 3 * mm, 5 * mm, sec["H"] * k + 6 * mm, stroke=0, fill=1)
+    c.line(ox, oy - 3 * mm, ox, oy + sec["H"] * k + 3 * mm)
+    # стекло
+    g = sec["glass"]
+    c.setFillColor(GLASS_FILL)
+    c.setStrokeColor(ACCENT)
+    c.setLineWidth(0.6)
+    gp = c.beginPath()
+    gp.moveTo(*P(*g[0]))
+    for pt in g[1:]:
+        gp.lineTo(*P(*pt))
+    gp.close()
+    c.drawPath(gp, stroke=1, fill=1)
+    # профиль
+    c.setFillColor(colors.HexColor("#aab4bc"))
+    c.setStrokeColor(INK)
+    c.setLineWidth(0.7)
+    pp = c.beginPath()
+    pp.moveTo(*P(*sec["outline"][0]))
+    for pt in sec["outline"][1:]:
+        pp.lineTo(*P(*pt))
+    pp.close()
+    c.drawPath(pp, stroke=1, fill=1)
+    c.setFillColor(DIMC)
+    c.setStrokeColor(DIMC)
+    c.setLineWidth(0.35)
+    c.setFont(doc.F, 7.5)
+
+    def hdim(xa, xb, y, text):
+        (ax, ay), (bx, _) = P(xa, y), P(xb, y)
+        c.line(ax, ay, bx, ay)
+        c.line(ax, ay - 1.2 * mm, ax, ay + 1.2 * mm)
+        c.line(bx, ay - 1.2 * mm, bx, ay + 1.2 * mm)
+        c.drawCentredString((ax + bx) / 2, ay + 1.2 * mm, text)
+
+    def vdim(x, ya, yb, text, right=True):
+        (ax, ay), (_, by) = P(x, ya), P(x, yb)
+        c.line(ax, ay, ax, by)
+        c.line(ax - 1.2 * mm, ay, ax + 1.2 * mm, ay)
+        c.line(ax - 1.2 * mm, by, ax + 1.2 * mm, by)
+        c.saveState()
+        c.translate(ax + (2.6 * mm if right else -1.2 * mm), (ay + by) / 2)
+        c.rotate(90)
+        c.drawCentredString(0, 0, text)
+        c.restoreState()
+
+    hdim(0, sec["B"], sec["H"] + 4 * mm / k, n(sec["B"]))
+    vdim(-7 * mm / k, 0, sec["H"], n(sec["H"]), right=False)
+    gy0, gy1 = sec["glass"][0][1], sec["glass"][2][1]
+    vdim(max(gx) + 1.5, gy0, gy1, f"стекло {n(sec['glass_t'])}")
+    hdim(0, sec["wall_to_glass"], -4.5 * mm / k, n(sec["wall_to_glass"]))
+    c.setFont(doc.F, 7)
+    c.setFillColor(MUTED)
+    c.drawString(x0 + 2 * mm, y0 + 1.5 * mm, f"паз {n(sec['slot'])} · стенка {n(sec['wall'])} · от стены до стекла {n(sec['wall_to_glass'])}")
+
+
+def profiles_sheet(doc: Doc, rows: list[dict], subtitle: str):
+    """Лист «Профили»: сечение каждого профиля и раскрой отрезков по хлыстам."""
+    from ..engine.profiles import section
+    size = landscape(A4)
+    W, H = size
+    block = 58 * mm
+    per = 2
+    for ci in range(0, len(rows), per):
+        chunk = rows[ci:ci + per]
+
+        def page(c, sz, chunk=chunk, ci=ci):
+            y = doc.header(c, sz, "Профили: сечение и раскрой" + (" (продолжение)" if ci else ""), subtitle)
+            for r in chunk:
+                pr = r.get("profile") or {}
+                top = y - 2 * mm
+                c.setStrokeColor(LINE)
+                c.setLineWidth(0.4)
+                c.rect(15 * mm, top - block, W - 30 * mm, block, stroke=1, fill=0)
+                _section_drawing(c, doc, section(pr, r.get("glass_t")), 15 * mm, top - block, 80 * mm, block)
+                tx = 100 * mm
+                c.setFillColor(INK)
+                c.setFont(doc.FB, 10.5)
+                c.drawString(tx, top - 6 * mm, _clip(c, f"{r['name']}" + (f" · {r['article']}" if r['article'] else ""), doc.FB, 10.5, W - tx - 20 * mm))
+                c.setFont(doc.F, 8.5)
+                c.setFillColor(MUTED)
+                bar = r.get("bar") or 0
+                info = [f"хлыст {n(bar)} мм" if bar else "длина хлыста не задана",
+                        f"запас на рез {n(r.get('kerf'))} мм", f"цвет: {r['color'] or '—'}"]
+                if r.get("plan"):
+                    info.append(f"нужно: {r['qty']} хл. ({n(r['qty'] * bar / 1000)} м), отрезки {n(r['plan']['total'] / 1000)} м, отход {n(r['plan']['waste'])} мм")
+                c.drawString(tx, top - 11 * mm, _clip(c, " · ".join(info), doc.F, 8.5, W - tx - 20 * mm))
+                plan = r.get("plan")
+                if not plan:
+                    c.drawString(tx, top - 17 * mm, _clip(c, "Отрезки: " + ", ".join(f"{n(p['len'])} ({p['label']})" for p in r["pieces"]), doc.F, 8, W - tx - 20 * mm))
+                    continue
+                bw = W - 15 * mm - tx - 5 * mm
+                sc = bw / bar
+                bh = 5.2 * mm
+                by = top - 16 * mm
+                max_bars = int((block - 18 * mm) // (bh + 1.6 * mm))
+                for bi, b in enumerate(plan["bars"][:max_bars]):
+                    yy = by - bi * (bh + 1.6 * mm) - bh
+                    c.setFillColor(colors.HexColor("#f1f3f5"))
+                    c.setStrokeColor(MUTED)
+                    c.setLineWidth(0.3)
+                    c.rect(tx, yy, bw, bh, stroke=1, fill=1)
+                    xx = tx
+                    for cut in b["cuts"]:
+                        cw = cut["len"] * sc
+                        c.setFillColor(colors.HexColor("#cfe5ee") if not cut.get("part") else colors.HexColor("#f6d7a7"))
+                        c.setStrokeColor(ACCENT)
+                        c.rect(xx, yy, cw, bh, stroke=1, fill=1)
+                        c.setFillColor(INK)
+                        c.setFont(doc.F, 6.8)
+                        c.drawCentredString(xx + cw / 2, yy + 1.7 * mm, _clip(c, f"{n(cut['len'])} · {cut['label']}", doc.F, 6.8, cw - 1.5 * mm))
+                        xx += cw + (r.get("kerf") or 0) * sc
+                    c.setFillColor(MUTED)
+                    c.setFont(doc.F, 6.8)
+                    c.drawRightString(tx - 1.5 * mm, yy + 1.7 * mm, f"№{bi + 1}")
+                    if not b["joined"] and b["rest"] > 0:
+                        c.drawRightString(tx + bw - 1 * mm, yy + 1.7 * mm, f"ост. {n(b['rest'])}")
+                if len(plan["bars"]) > max_bars:
+                    c.setFillColor(MUTED)
+                    c.drawString(tx, top - block + 2 * mm, f"… и ещё {len(plan['bars']) - max_bars} хл.")
+                y = top - block - 4 * mm
+        doc.add(size, page)
 
 
 HW_COLS = [("№", 8 * mm, "c"), ("Производитель", 34 * mm, "l"), ("Артикул", 22 * mm, "l"),
@@ -780,17 +925,24 @@ def build_pdf(order: dict, products: list[dict], resolved: dict[str, dict], comp
             _paged_table(doc, "Фурнитура и комплектующие", p.get("name") or "", HW_COLS, _hw_rows(res["bom"]),
                          "Фурнитура не добавлена")
     if prod:
+        from ..engine.bom import merge_profiles
         all_glass = []
-        all_hw = []
+        hw_items = []
         for pi, p in enumerate(products, 1):
             res = resolved[p["id"]]
             pre = f"{pi}." if multi else ""
             all_glass += _glass_rows(res["bom"], pre)
-            all_hw += _hw_rows(res["bom"])
+            hw_items += [r for r in res["bom"]["hardware"] if r.get("kind") != "profile"]
+        # профиль режется на весь заказ сразу: отрезки всех изделий — в общие хлысты
+        prefixes = [f"{pi}. " if multi else "" for pi in range(1, len(products) + 1)]
+        prof_rows = merge_profiles([resolved[p["id"]]["bom"] for p in products], prefixes)
+        all_hw = _hw_rows(None, hw_items + prof_rows)
         _paged_table(doc, "Производство: стекла", f"Заказ №{order.get('number') or '—'}", GLASS_COLS, all_glass,
                      "Стекла не заданы")
         _paged_table(doc, "Производство: фурнитура", f"Заказ №{order.get('number') or '—'}", HW_COLS, all_hw,
                      "Фурнитура не добавлена")
+        if prof_rows:
+            profiles_sheet(doc, prof_rows, f"Заказ №{order.get('number') or '—'}")
         for pi, p in enumerate(products, 1):
             res = resolved[p["id"]]
             for g in res["glasses"]:

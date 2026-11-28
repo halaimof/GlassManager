@@ -181,3 +181,61 @@ export function thumbSvg(items) {
   }
   return svg;
 }
+
+// ------------------------------------------------------------------ сечение профиля
+const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+const fm = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+
+// Та же модель, что app/engine/profiles.py: section(): X — от стены, Y — поперёк стекла.
+export function profileSection(pr, glassT) {
+  const B = num(pr.depth) || 20;
+  const t = num(pr.wall) || 1.5;
+  const H = num(pr.height) || ((num(pr.thickness_max) || 10) + 2 * t + 4);
+  const back = num(pr.back) || Math.max(t, 2);
+  const slot = Math.min(num(pr.slot) || num(pr.thickness_max) || 10, H - 2 * t);
+  const gap = (H - slot) / 2;
+  const w2g = num(pr.wall_to_glass) ?? Math.max(0, B - (num(pr.seat_depth) || 0));
+  const gt = num(glassT) || Math.min(slot, num(pr.thickness_max) || slot);
+  let outline = [[0, 0], [B, 0], [B, gap], [B - t, gap], [B - t, t], [back, t], [back, H - t], [B - t, H - t], [B - t, H - gap], [B, H - gap], [B, H], [0, H]];
+  if (gap <= t) outline = [[0, 0], [B, 0], [B, t], [back, t], [back, H - t], [B, H - t], [B, H], [0, H]];
+  const gy = (H - gt) / 2;
+  const gx1 = B + Math.max(12, B * 0.5);
+  return { outline, glass: [[w2g, gy], [gx1, gy], [gx1, gy + gt], [w2g, gy + gt]], B, H, slot, wall_to_glass: w2g, glass_t: gt, wall: t };
+}
+
+// SVG-эскиз сечения с размерами: ширина, высота, паз, от стены до стекла, стекло.
+export function profileSectionSvg(pr, glassT, { height = 170 } = {}) {
+  const sc = profileSection(pr, glassT);
+  const fs = Math.max(sc.H, sc.B) * 0.075;
+  const gx1 = sc.glass[1][0];
+  const pad = fs * 3.2;
+  const vb = [-pad - 6, -sc.H - pad, gx1 + pad * 2 + 6, sc.H + pad * 2.3];
+  const svg = s('svg', { viewBox: vb.join(' '), class: 'prof-sec', style: `width:100%;height:${height}px;display:block` });
+  const P = (pts) => 'M' + pts.map(([x, y]) => `${x},${-y}`).join('L') + 'Z';
+  const lw = fs * 0.09;
+  svg.appendChild(s('rect', { x: -6, y: -sc.H - fs, width: 6, height: sc.H + 2 * fs, fill: '#e3e6e9' }));
+  svg.appendChild(s('line', { x1: 0, y1: -sc.H - fs, x2: 0, y2: fs, stroke: '#7f8a93', 'stroke-width': lw }));
+  svg.appendChild(s('path', { d: P(sc.glass), fill: '#e8f3f7', stroke: '#1f6f8b', 'stroke-width': lw * 1.4 }));
+  svg.appendChild(s('path', { d: P(sc.outline), fill: '#aab4bc', stroke: '#24323c', 'stroke-width': lw * 1.4 }));
+  const g = s('g', { stroke: '#2c3e50', 'stroke-width': lw, fill: '#2c3e50', 'font-size': fs, 'font-family': 'inherit' });
+  const tick = fs * 0.35;
+  const hd = (xa, xb, y, text, below = false) => {
+    g.appendChild(s('line', { x1: xa, y1: -y, x2: xb, y2: -y }));
+    g.appendChild(s('line', { x1: xa, y1: -y - tick, x2: xa, y2: -y + tick }));
+    g.appendChild(s('line', { x1: xb, y1: -y - tick, x2: xb, y2: -y + tick }));
+    g.appendChild(s('text', { x: (xa + xb) / 2, y: below ? -y + fs * 1.15 : -y - fs * 0.3, 'text-anchor': 'middle', stroke: 'none' }, text));
+  };
+  const vd = (x, ya, yb, text, left = false) => {
+    g.appendChild(s('line', { x1: x, y1: -ya, x2: x, y2: -yb }));
+    g.appendChild(s('line', { x1: x - tick, y1: -ya, x2: x + tick, y2: -ya }));
+    g.appendChild(s('line', { x1: x - tick, y1: -yb, x2: x + tick, y2: -yb }));
+    const tx = left ? x - fs * 0.4 : x + fs * 1.05;
+    g.appendChild(s('text', { x: tx, y: -(ya + yb) / 2, 'text-anchor': 'middle', stroke: 'none', transform: `rotate(-90 ${tx} ${-(ya + yb) / 2})` }, text));
+  };
+  hd(0, sc.B, sc.H + fs * 0.9, fm(sc.B));
+  vd(-6 - fs * 0.6, 0, sc.H, fm(sc.H), true);
+  hd(0, sc.wall_to_glass, -fs * 1.0, fm(sc.wall_to_glass), true);
+  vd(gx1 + fs * 0.4, sc.glass[0][1], sc.glass[2][1], 'стекло ' + fm(sc.glass_t));
+  svg.appendChild(g);
+  return svg;
+}

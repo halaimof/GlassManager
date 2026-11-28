@@ -1,6 +1,7 @@
 // Панель свойств конструктора. Все производственные значения — точные числа.
 import { h, field, numInput, textInput, selectInput, checkInput, segmented, fmt, uid, clone, promptDlg } from './ui.js';
 import { api, invalidateLib } from './api.js';
+import { profileSectionSvg } from './draw.js';
 
 const EDGE_RU = { left: 'Лево', right: 'Право', top: 'Верх', bottom: 'Низ' };
 const SIDE_KINDS = [['auto', 'Авто'], ['wall', 'Стена'], ['glass', 'Стекло'], ['free', 'Свободный']];
@@ -94,6 +95,32 @@ function colorInput(value, onChange) {
   return h('span', inp, h('datalist', { id }, COLORS.map((c) => h('option', { value: c }))));
 }
 
+// ------------------------------------------------------------------ профили на кромках стекла
+function profileCards(p, g, res, lists) {
+  const used = [...new Set(Object.values(p.edges).map((e) => e.profile_id).filter(Boolean))];
+  return used.map((pid) => {
+    const pr = lists.profiles.find((x) => x.id === pid);
+    if (!pr) return h('div.msg.err', 'Профиль удалён из библиотеки');
+    const row = ((res.bom || {}).hardware || []).find((r) => r.kind === 'profile' && r.profile_id === pid);
+    const mine = row ? row.pieces.filter((x) => x.glass_id === p.id) : [];
+    const d = pr.data || {};
+    const thick = g ? g.thickness : null;
+    const bad = thick && ((d.slot && thick > d.slot) || (d.thickness_max && thick > d.thickness_max) || (d.thickness_min && thick < d.thickness_min));
+    const bars = row && row.plan ? h('div.bars', row.plan.bars.map((b, i) => h('div.bar', { title: `Хлыст №${i + 1}` + (b.joined ? ' (стык)' : `, остаток ${fmt(b.rest)} мм`) },
+      b.cuts.map((c) => h('span' + (c.part ? '.part' : '') + (c.glass_id === p.id ? '.mine' : ''), { style: { width: (100 * c.len / row.bar) + '%' }, title: `${fmt(c.len)} — ${c.label}` }, fmt(c.len)))))) : null;
+    return h('div.prof-card',
+      profileSectionSvg(d, thick, { height: 130 }),
+      h('div.col', { style: { gap: '2px' } },
+        h('b', pr.name),
+        h('span.small', `${fmt(d.depth)}×${fmt(d.height)} · паз ${fmt(d.slot || d.thickness_max)} · от стены до стекла ${d.wall_to_glass != null ? fmt(d.wall_to_glass) : '—'} · вычет ${fmt(pr.deduction)} мм`),
+        bad ? h('span.small', { style: { color: '#c0392b' } }, `Стекло ${fmt(thick)} мм не подходит в паз этого профиля`) : null,
+        h('span.small', 'Это стекло: ' + (mine.map((x) => `${x.label.split(': ').pop()} ${fmt(x.len)}`).join(', ') || '—')),
+        row ? h('span.small.muted', row.plan ? `Всё изделие: ${row.pieces.length} отр. → ${row.qty} хл. по ${fmt(row.bar)} мм (отход ${fmt(row.plan.waste)} мм)`
+          : 'Длина хлыста не задана в библиотеке — количество хлыстов не считается') : null,
+        bars));
+  });
+}
+
 // ------------------------------------------------------------------ стекло
 function glassProps(ctx, id) {
   const { data, res, change, lists } = ctx;
@@ -144,7 +171,8 @@ function glassProps(ctx, id) {
     sec('Кромки: тип, профиль, вычет',
       h('div.edge-table', h('span.eh', ''), h('span.eh', 'Примыкание'), h('span.eh', 'Профиль'), h('span.eh', 'Вычет'),
         ...['left', 'right', 'top', 'bottom'].flatMap(edgeRow)),
-      h('span.hint', 'Вычет — точное значение зазора/посадки на эту кромку (мм). Пусто — по профилю, фурнитуре и правилам зазоров.')),
+      h('span.hint', 'Вычет — точное значение зазора/посадки на эту кромку (мм). Пусто — по профилю, фурнитуре и правилам зазоров.'),
+      ...profileCards(p, g, res, lists)),
     shapeSection(p, set),
     lightSection(p, g, set),
     p.type === 'mirror' || (p.light && p.light.enabled) || p.back ? backSection(p, set) : null,

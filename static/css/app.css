@@ -381,3 +381,14 @@ body.logged-out #main-nav, body.logged-out .topbar-right, body.logged-out #menu-
   #account .account-name { display: none; }
   .topbar-right { gap: 6px; }
 }
+.prof-edit { display: grid; grid-template-columns: 1fr 260px; gap: 14px; align-items: start; }
+.prof-preview { border: 1px solid var(--line); border-radius: 6px; background: #fbfcfd; padding: 4px; }
+@media (max-width: 760px) { .prof-edit { grid-template-columns: 1fr; } }
+.prof-card { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin-top: 6px; background: #fbfcfd; }
+.prof-card .bars { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.prof-card .bar { display: flex; height: 16px; background: #eef1f4; border: 1px solid #c9d1d8; border-radius: 2px; overflow: hidden; font-size: 10px; }
+.prof-card .bar span { background: #cfe5ee; border-right: 2px solid #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3px; line-height: 14px; }
+.prof-card .bar span.part { background: #f6d7a7; }
+.prof-card .bar span.mine { background: #9fd0e2; font-weight: 600; }
+svg.cad-svg .prof-band { fill: #8a96a0; fill-opacity: .35; stroke: #5d6d7e; }
+.prof-card { grid-template-columns: 1fr; }

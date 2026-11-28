@@ -71,7 +71,7 @@ def seed() -> None:
     prof = repo.lib_create("profiles", "Демо П-профиль 20×15", {
         "manufacturer_id": mid, "article": "U-2015", "kind": "u", "color": "Хром",
         "thickness_min": 6, "thickness_max": 10, "depth": 20, "seat_depth": 15, "mounting_gap": 3,
-        "adjust_range": 3, "length": 3000, "deduction": None,
+        "adjust_range": 3, "length": 3000, "deduction": None, "height": 16, "slot": 10, "wall": 1.5, "cut_allowance": 5,
     })
 
     with tempfile.TemporaryDirectory() as td:

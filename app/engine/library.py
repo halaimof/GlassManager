@@ -29,13 +29,16 @@ class Library:
 
 
 def profile_deduction(profile: dict | None) -> float:
-    """Вычет из размера стекла на кромку с профилем:
-    глубина профиля − глубина посадки + монтажный запас.
+    """Вычет из размера стекла на кромку с профилем.
+    По чертежу производителя: «от стены до стекла» + монтажный запас.
+    Иначе: глубина профиля − глубина посадки + монтажный запас.
     Можно задать явным значением deduction в карточке профиля."""
     if not profile:
         return 0.0
     if profile.get("deduction") not in (None, ""):
         return float(profile["deduction"])
+    if profile.get("wall_to_glass") not in (None, ""):
+        return float(profile["wall_to_glass"]) + float(profile.get("mounting_gap") or 0)
     depth = float(profile.get("depth") or 0)
     seat = float(profile.get("seat_depth") or 0)
     gap = float(profile.get("mounting_gap") or 0)

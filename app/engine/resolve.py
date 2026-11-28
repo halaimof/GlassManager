@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import math
+
 from ..geometry.contour import build_contour
 from ..geometry.prims import seg_bbox
 from ..geometry.formula import FormulaError, eval_formula
@@ -14,6 +16,7 @@ from .bom import build_bom
 from .dims import glass_dims, product_dims
 from .hardware import apply_hardware
 from .library import Library, profile_deduction
+from .profiles import section as profile_section
 from .light import compute_back, compute_light, edge_names
 from .model import PANEL_TYPES, normalize
 from .operations import resolve_operations
@@ -302,11 +305,39 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         ends = {"left": (bl, tl), "right": (br, tr), "top": (tl, tr), "bottom": (bl, br)}
         g["profile_edges"] = [[list(ends[side][0]), list(ends[side][1])] for side, e in p["edges"].items()
                               if e.get("profile_id") and side in ends]
+        # контур профиля на виде спереди: полоса шириной профиля от стены (торец стекла — «от стены до стекла»)
+        g["profile_bands"] = []
+        cxm, cym = sum(q[0] for q in outline) / len(outline), sum(q[1] for q in outline) / len(outline)
+        for side, e in p["edges"].items():
+            prof = ctx.profile(e)
+            if not prof or side not in ends:
+                continue
+            sec = profile_section(prof, None)
+            (ax, ay), (bx, by) = ends[side]
+            L = math.hypot(bx - ax, by - ay) or 1.0
+            nx, ny = (by - ay) / L, -(bx - ax) / L
+            if ((ax + bx) / 2 - cxm) * nx + ((ay + by) / 2 - cym) * ny < 0:
+                nx, ny = -nx, -ny
+            o1, o2 = sec["wall_to_glass"], sec["wall_to_glass"] - sec["B"]
+            g["profile_bands"].append({"side": side, "name": prof["name"], "pts": [
+                [ax + nx * o1, ay + ny * o1], [bx + nx * o1, by + ny * o1], [bx + nx * o2, by + ny * o2], [ax + nx * o2, ay + ny * o2]]})
         g["shape_type"] = (p.get("shape") or {}).get("type", "rect")
         g["name"] = p.get("name") or PANEL_TYPES.get(p["type"], "Стекло")
         g["type"] = p["type"]
         g["type_name"] = PANEL_TYPES.get(p["type"], p["type"])
         g["thickness"] = float(p.get("thickness") or s.get("thickness") or 8)
+        for side, e in p["edges"].items():
+            prof = ctx.profile(e)
+            if not prof:
+                continue
+            t = g["thickness"]
+            lo, hi = prof.get("thickness_min"), prof.get("thickness_max")
+            slot = prof.get("slot")
+            if (hi not in (None, "") and t > float(hi)) or (slot not in (None, "") and t > float(slot)):
+                ctx.warnings.append(f"{g['name']}: стекло {t:g} мм толще, чем допускает профиль «{prof['name']}» "
+                                    f"(паз {float(slot or hi):g} мм)")
+            elif lo not in (None, "") and t < float(lo):
+                ctx.warnings.append(f"{g['name']}: стекло {t:g} мм тоньше минимума профиля «{prof['name']}» ({float(lo):g} мм)")
         g["color"] = p.get("color") or s.get("color")
         g["glass_type"] = p.get("glass_type") or s.get("glass_type")
         g["tempered"] = p.get("tempered") if p.get("tempered") is not None else s.get("tempered", True)

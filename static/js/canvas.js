@@ -185,6 +185,9 @@ export class CadCanvas {
       gg.appendChild(s('text', { class: 'glabel', x: cx, y: cy, 'font-size': fs * 1.15, 'text-anchor': 'middle', 'pointer-events': 'none' }, `${g.pos}. ${g.name}`));
       gg.appendChild(s('text', { class: 'gsize', x: cx, y: cy + fs * 1.5, 'font-size': fs, 'text-anchor': 'middle', 'pointer-events': 'none' }, `${fmt(g.w)} × ${fmt(g.h)}`));
       // профили на кромках
+      for (const pb of g.profile_bands || []) {
+        gg.appendChild(s('path', { class: 'prof-band', d: 'M' + pb.pts.map(([x, y]) => `${x + dx},${-(y + dy)}`).join('L') + 'Z', ...sw, 'stroke-width': 1, 'pointer-events': 'none' }, s('title', {}, pb.name)));
+      }
       for (const pe of g.profile_edges || []) {
         const [a, b] = pe;
         gg.appendChild(s('line', { class: 'edge-prof', x1: a[0] + dx, y1: -(a[1] + dy), x2: b[0] + dx, y2: -(b[1] + dy), ...sw, 'stroke-width': 5, 'stroke-opacity': 0.55, 'pointer-events': 'none' }));

@@ -1,7 +1,7 @@
 // Библиотека: производители, категории, фурнитура, профили, комплекты, шаблоны, DXF.
 import { api, lib, invalidateLib, meta } from './api.js';
 import { h, clear, modal, confirmDlg, promptDlg, field, textInput, numInput, selectInput, toast, emptyState, menuButton, fmt, uid, clone } from './ui.js';
-import { s, segPath } from './draw.js';
+import { s, segPath, profileSectionSvg } from './draw.js';
 import { templateIcon } from './orders.js';
 import { isAdmin, canCreateIn } from './session.js';
 
@@ -112,7 +112,8 @@ function columnsFor(coll, L, m) {
       { title: 'Артикул', get: (it) => it.data.article || '' }, { title: 'Соединение', get: (it) => m.connection_types[it.data.connection] || '—' },
       { title: 'Стороны', get: (it) => (it.data.sides || []).map((sd) => sd.key + (sd.dxf_id ? ' (DXF)' : '') + ((sd.holes || []).length ? ` (${sd.holes.length} отв.)` : '') + ((sd.cutouts || []).length ? ` (${sd.cutouts.length} выр.)` : '')).join(', ') || '—' }];
     case 'profiles': return [name, { title: 'Производитель', get: (it) => L.manName(it.data.manufacturer_id) }, { title: 'Цвет', get: (it) => it.data.color || '' },
-      { title: 'Глубина / посадка / запас', get: (it) => `${fmt(it.data.depth)} / ${fmt(it.data.seat_depth)} / ${fmt(it.data.mounting_gap)}` }, { title: 'Вычет, мм', num: true, get: (it) => fmt(it.deduction) }];
+      { title: 'Сечение', get: (it) => `${fmt(it.data.depth)}×${fmt(it.data.height)}` + (it.data.slot ? `, паз ${fmt(it.data.slot)}` : '') },
+      { title: 'Хлыст, мм', num: true, get: (it) => (it.data.length ? fmt(it.data.length) : '—') }, { title: 'Вычет, мм', num: true, get: (it) => fmt(it.deduction) }];
     case 'kits': return [name, { title: 'Производитель', get: (it) => L.manName(it.data.manufacturer_id) }, { title: 'Цвет', get: (it) => it.data.color || '' },
       { title: 'Позиций', num: true, get: (it) => String((it.data.items || []).length) }];
     case 'construction_templates': return [{ title: '', get: (it) => h('div', { style: { width: '70px' } }, templateIcon(it.data)) }, name, { title: 'Описание', get: (it) => h('span.muted', it.data.description || '') }, { title: 'Стекол', num: true, get: (it) => String((it.data.panels || []).length) }];
@@ -140,7 +141,15 @@ const editors = {
   profiles(it, L) {
     const d = clone(it.data); const n = nameField(it);
     const out = h('b');
-    const upd = () => { out.textContent = d.deduction != null ? fmt(d.deduction) + ' мм (задан вручную)' : fmt(Math.max(0, (d.depth || 0) - (d.seat_depth || 0)) + (d.mounting_gap || 0)) + ' мм'; };
+    const prev = h('div.prof-preview');
+    const upd = () => {
+      let txt;
+      if (d.deduction != null) txt = fmt(d.deduction) + ' мм (задан вручную)';
+      else if (d.wall_to_glass != null) txt = fmt((d.wall_to_glass || 0) + (d.mounting_gap || 0)) + ' мм = от стены до стекла' + (d.mounting_gap ? ' + запас' : '');
+      else txt = fmt(Math.max(0, (d.depth || 0) - (d.seat_depth || 0)) + (d.mounting_gap || 0)) + ' мм = глубина − посадка + запас';
+      out.textContent = txt;
+      clear(prev, profileSectionSvg(d, null, { height: 190 }));
+    };
     const nf = (k, label, hint) => field(label, numInput(d[k], (v) => { d[k] = v; upd(); }, { unit: 'мм' }), hint);
     upd();
     return {
@@ -150,11 +159,27 @@ const editors = {
       h('div.grid3',
         field('Вид', selectInput([['u', 'П-образный'], ['alu', 'Алюминиевый'], ['other', 'Другой']], d.kind, (v) => { d.kind = v; })),
         field('Артикул', textInput(d.article, (v) => { d.article = v; })),
-        field('Цвет', textInput(d.color, (v) => { d.color = v; })),
-        nf('thickness_min', 'Толщина стекла от'), nf('thickness_max', 'Толщина стекла до'), nf('length', 'Длина хлыста'),
-        nf('depth', 'Глубина профиля', 'от стены до края'), nf('seat_depth', 'Глубина посадки', 'насколько заходит стекло'), nf('mounting_gap', 'Монтажный запас'),
-        nf('adjust_range', 'Регулировка ±'), nf('deduction', 'Вычет вручную', 'пусто — по формуле')),
-      h('div.readout', h('span', 'Вычет из стекла на кромку = глубина − посадка + запас'), out)),
+        field('Цвет', textInput(d.color, (v) => { d.color = v; }))),
+      h('div.sec-title', 'Продажа и раскрой'),
+      h('div.grid3',
+        nf('length', 'Длина хлыста', 'по какой длине продаёт производитель, напр. 2500'),
+        nf('cut_allowance', 'Запас на рез', 'на каждый отрезок; пусто — 5 мм'),
+        h('div.hint', { style: { alignSelf: 'center' } }, 'Отрезки на кромки стекол (один профиль может стоять на нескольких сторонах) раскладываются по хлыстам — в спецификации будет число хлыстов.')),
+      h('div.sec-title', 'Сечение (по чертежу производителя)'),
+      h('div.prof-edit',
+        h('div.grid3',
+          nf('depth', 'Ширина профиля', 'от стены до наружного края (30)'),
+          nf('height', 'Высота сечения', 'поперёк стекла (17)'),
+          nf('slot', 'Паз под стекло', 'макс. толщина стекла (8)'),
+          nf('wall_to_glass', 'От стены до стекла', 'торец стекла от стены (8*); задаёт вычет'),
+          nf('wall', 'Толщина стенки', '1,5'),
+          nf('back', 'Толщина спинки', 'у стены (3,4)'),
+          nf('thickness_min', 'Стекло от'), nf('thickness_max', 'Стекло до'),
+          nf('mounting_gap', 'Монтажный запас', 'добавляется к вычету'),
+          nf('seat_depth', 'Глубина посадки', 'если «от стены до стекла» не задано'),
+          nf('adjust_range', 'Регулировка ±'), nf('deduction', 'Вычет вручную', 'пусто — автоматически')),
+        prev),
+      h('div.readout', h('span', 'Вычет из стекла на кромку'), out)),
     };
   },
   kits(it, L) {

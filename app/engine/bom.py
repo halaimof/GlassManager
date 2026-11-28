@@ -5,6 +5,7 @@ import math
 
 from ..geometry.formula import FormulaError, eval_formula
 from .library import Library
+from .profiles import bar_length, cut_allowance, describe_plan, pack
 
 EDGE_RU = {"left": "левая", "right": "правая", "top": "верх", "bottom": "низ"}
 
@@ -69,7 +70,7 @@ def build_bom(data: dict, glasses: list[dict], lib: Library, by_id: dict[str, di
         })
         row["qty"] += int(inst.get("qty") or 1)
 
-    prof: dict[tuple, dict] = {}
+    prof: dict[str, dict] = {}
     panels = {p["id"]: p for p in data.get("panels", [])}
     for g in glasses:
         p = panels.get(g["id"])
@@ -79,21 +80,23 @@ def build_bom(data: dict, glasses: list[dict], lib: Library, by_id: dict[str, di
             pr = lib.get("profiles", e.get("profile_id"))
             if not pr:
                 continue
-            length = round(_edge_length(g, edge) * (g.get("qty") or 1))
-            key = (pr["id"], length)
-            row = prof.setdefault(key, {
-                "kind": "profile",
+            row = prof.setdefault(pr["id"], {
+                "kind": "profile", "profile_id": pr["id"],
                 "manufacturer": lib.manufacturer_name(pr.get("manufacturer_id")),
                 "article": pr.get("article") or "",
                 "name": pr["name"],
                 "category": "Профиль",
                 "color": pr.get("color") or hw_color,
-                "qty": 0, "length": length, "unit": "шт",
-                "note": f"{g['name']}: {EDGE_RU.get(edge, edge)} кромка",
+                "qty": 0, "length": None, "unit": "шт", "note": "",
+                "bar": bar_length(pr), "kerf": cut_allowance(pr), "pieces": [],
+                "profile": pr, "glass_t": 0.0,
             })
-            if row["qty"]:
-                row["note"] += f"; {g['name']}: {EDGE_RU.get(edge, edge)}"
-            row["qty"] += 1
+            row["glass_t"] = max(row["glass_t"], float(g.get("thickness") or 0))
+            L = round(_edge_length(g, edge))
+            for _ in range(int(g.get("qty") or 1)):
+                row["pieces"].append({"len": L, "label": f"{g['name']}: {EDGE_RU.get(edge, edge)}", "glass_id": g["id"], "edge": edge})
+    for row in prof.values():
+        finish_profile_row(row)
 
     extra = []
     variables = formula_vars(data, glasses)
@@ -117,3 +120,39 @@ def build_bom(data: dict, glasses: list[dict], lib: Library, by_id: dict[str, di
             "qty": it.get("qty") or 1, "length": length, "unit": it.get("unit") or "шт", "note": note,
         })
     return {"glass": glass_rows, "hardware": list(hw.values()) + list(prof.values()) + extra}
+
+
+def finish_profile_row(row: dict) -> dict:
+    """Считает раскрой: сколько хлыстов купить и как резать."""
+    pieces = row["pieces"]
+    cuts = ", ".join(f"{p['len']:g} ({p['label']})" for p in pieces)
+    if row["bar"] > 0:
+        plan = pack(pieces, row["bar"], row["kerf"])
+        row["plan"] = plan
+        row["qty"] = plan["count"]
+        row["length"] = round(row["bar"])
+        row["unit"] = "хлыст"
+        joined = any(b["joined"] for b in plan["bars"])
+        row["note"] = (f"Отрезки: {cuts}. Раскрой: {describe_plan(plan, row['bar'])}"
+                       + (". Есть отрезок длиннее хлыста — нужен стык" if joined else ""))
+    else:  # длина хлыста не задана — по отрезкам
+        row["plan"] = None
+        row["qty"] = len(pieces)
+        row["length"] = round(sum(p["len"] for p in pieces))
+        row["unit"] = "м.п."
+        row["note"] = f"Длина хлыста не задана. Отрезки: {cuts}"
+    return row
+
+
+def merge_profiles(boms: list[dict], prefixes: list[str] | None = None) -> list[dict]:
+    """Общий раскрой профиля по заказу: отрезки всех изделий одного профиля — в одни хлысты."""
+    merged: dict[str, dict] = {}
+    for i, bom in enumerate(boms):
+        pre = (prefixes[i] if prefixes else "")
+        for r in bom.get("hardware", []):
+            if r.get("kind") != "profile":
+                continue
+            m = merged.setdefault(r["profile_id"], {**{k: v for k, v in r.items() if k not in ("pieces", "plan")}, "pieces": []})
+            m["glass_t"] = max(m.get("glass_t") or 0, r.get("glass_t") or 0)
+            m["pieces"] += [{**p, "label": f"{pre}{p['label']}"} for p in r["pieces"]]
+    return [finish_profile_row(m) for m in merged.values()]

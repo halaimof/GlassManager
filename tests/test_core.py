@@ -100,6 +100,40 @@ def test_profile_deduction_reduces_glass():
     assert res["bom"]["hardware"][0]["kind"] == "profile"
 
 
+def test_profile_bars_and_wall_to_glass():
+    """Профиль 1587 (30×17, паз 8, от стены до стекла 8) хлыстами по 2500: справа и снизу одного стекла."""
+    from app.engine.bom import merge_profiles
+    from app.engine.profiles import pack, section
+
+    pr = {"depth": 30, "height": 17, "slot": 8, "wall_to_glass": 8, "mounting_gap": 0, "wall": 1.5,
+          "thickness_min": 8, "thickness_max": 8, "length": 2500, "cut_allowance": 5}
+    lib = Library({"profiles": {"p": {"id": "p", "name": "1587-2500-5", "data": pr}}})
+    data = tmpl("door_fixed")
+    data["measurement"].update({"width_top": 1200, "height_left": 2000})
+    data["panels"][1]["edges"]["right"]["profile_id"] = "p"
+    data["panels"][1]["edges"]["bottom"]["profile_id"] = "p"
+    res = resolve(data, lib)
+    fixed = res["glasses"][1]
+    assert fixed["h"] == pytest.approx(2000 - 8)                 # вычет = от стены до стекла
+    row = next(r for r in res["bom"]["hardware"] if r["kind"] == "profile")
+    assert [p["len"] for p in row["pieces"]] == [round(fixed["h"]), round(fixed["w"])]
+    # 1992 + ~580 не влезают в один хлыст 2500 → 2 хлыста, один профиль на двух сторонах
+    assert row["qty"] == 2 and row["unit"] == "хлыст" and row["length"] == 2500
+    # общий раскрой по заказу: два таких изделия — отрезки 580 ложатся в остатки
+    merged = merge_profiles([res["bom"], res["bom"]], ["1. ", "2. "])
+    assert merged[0]["qty"] == 3 and len(merged[0]["pieces"]) == 4
+    # на 20 мм длиннее хлыста — уже 2 хлыста
+    assert pack([{"len": 2520, "label": "x"}], 2500, 5)["count"] == 2
+    assert pack([{"len": 2490, "label": "x"}], 2500, 5)["count"] == 1
+    assert pack([{"len": 1200, "label": "a"}, {"len": 1290, "label": "b"}], 2500, 5)["count"] == 1
+    assert pack([{"len": 1200, "label": "a"}, {"len": 1300, "label": "b"}], 2500, 5)["count"] == 2
+    sec = section(pr, 8)
+    assert sec["B"] == 30 and sec["H"] == 17 and sec["wall_to_glass"] == 8 and sec["glass"][0][0] == 8
+    # стекло 10 мм в паз 8 — предупреждение
+    data["settings"]["thickness"] = 10
+    assert any("толще" in w for w in resolve(data, lib)["warnings"])
+
+
 def test_manual_override_wins():
     data = tmpl("door_fixed")
     data["panels"][1]["width_override"] = 555.5
