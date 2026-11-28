@@ -6,8 +6,7 @@ from ..engine.library import Library
 
 
 def company_info() -> dict:
-    s = repo.settings_get()
-    comp = dict(s.get("company") or {})
+    comp = dict(repo.tenant_setting("company", {}) or {})
     logo = comp.get("logo")
     comp["logo_path"] = str(UPLOADS_DIR / logo) if logo else None
     return comp

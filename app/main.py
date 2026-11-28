@@ -10,13 +10,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import VERSION
-from .api import library, orders, products, system
+from . import auth
+from .api import accounts, library, orders, products, system
 from .crm import api as crm_api
 from .crm.channels import Poller
-from .crm.seed import seed_crm
 from .config import HOST, PORT, STATIC_DIR, ensure_dirs
 from .db import migrate
-from .seed import seed
+from .seed import seed, seed_all_tenants
 
 log = logging.getLogger("glasscad")
 
@@ -27,7 +27,7 @@ def startup() -> None:
     if applied:
         log.info("Применены миграции: %s", applied)
     seed()
-    seed_crm()
+    seed_all_tenants()
 
 
 @asynccontextmanager
@@ -43,6 +43,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="GlassCAD", version=VERSION, lifespan=lifespan)
+app.include_router(accounts.router)
 app.include_router(orders.router)
 app.include_router(products.router)
 app.include_router(library.router)
@@ -54,6 +55,24 @@ app.include_router(crm_api.inbound)
 @app.exception_handler(ValueError)
 async def value_error_handler(_request: Request, exc: ValueError):
     return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+PUBLIC_API = ("/api/auth/login", "/api/auth/logout", "/api/inbound/", "/api/version")
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Все /api/* — только после входа (кроме входа и входящих webhook по секретному ключу)."""
+    path = request.url.path
+    token = request.cookies.get(auth.COOKIE)
+    user = auth.load_session(token) if token else None
+    if path.startswith("/api/") and not path.startswith(PUBLIC_API) and not user:
+        return JSONResponse({"detail": "Требуется вход"}, status_code=401)
+    ctx = auth.set_current(user)
+    try:
+        return await call_next(request)
+    finally:
+        auth.reset_current(ctx)
 
 
 @app.middleware("http")

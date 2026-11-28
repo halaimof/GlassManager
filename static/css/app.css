@@ -366,3 +366,18 @@ svg.cad-svg .sensor { fill: none; stroke: #b8901c; stroke-dasharray: 4 3; }
 }
 svg.cad-svg .mount { fill: #5d6d7e; fill-opacity: .25; stroke: #5d6d7e; stroke-dasharray: 4 2; }
 svg.cad-svg .wire { fill: none; stroke: #8e44ad; stroke-dasharray: 3 2; }
+
+/* ---------- вход ---------- */
+body.logged-out #main-nav, body.logged-out .topbar-right, body.logged-out #menu-toggle { display: none !important; }
+.login-wrap { min-height: calc(100vh - 120px); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.login-card { width: 100%; max-width: 360px; gap: 10px; }
+.login-card input { width: 100%; }
+.login-brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; color: var(--accent, #1f6f8b); }
+.badge.ok { background: #e3f4ea; color: #1d7a45; }
+#account .account-btn { background: transparent; color: #e9eef2; border-color: #3d4a54; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { #account .account-name { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; } }
+@media (max-width: 520px) {
+  #me { max-width: 92px; }
+  #account .account-name { display: none; }
+  .topbar-right { gap: 6px; }
+}

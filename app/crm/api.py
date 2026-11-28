@@ -9,12 +9,17 @@ from urllib.parse import parse_qs, unquote
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from ..api.orders import STATUSES
+from .. import auth
 from ..db import now_iso, session
 from . import service as S
 from .analytics import analytics
-from .channels import CHANNEL_KINDS, form_snippet, handle_inbound, mask_config, merge_config, poll_channel, send_to_contact
+from .channels import CHANNEL_KINDS, channel_any, form_snippet, handle_inbound, mask_config, merge_config, poll_channel, send_to_contact
 
 router = APIRouter(prefix="/api/crm", tags=["crm"])
+
+
+def _T() -> str:
+    return auth.tenant_id()
 inbound = APIRouter(prefix="/api/inbound", tags=["inbound"])
 
 
@@ -53,7 +58,7 @@ def meta():
 @router.get("/users")
 def users():
     with session() as c:
-        return S.rows(c.execute("SELECT * FROM crm_users ORDER BY active DESC, name").fetchall())
+        return S.rows(c.execute("SELECT * FROM crm_users WHERE tenant_id=? ORDER BY active DESC, name", (_T(),)).fetchall())
 
 
 @router.post("/users")
@@ -78,17 +83,17 @@ def user_dup(uid: str):
 @router.delete("/users/{uid}")
 def user_delete(uid: str):
     with session() as c:
-        c.execute("UPDATE deals SET responsible_id=NULL WHERE responsible_id=?", (uid,))
-        c.execute("UPDATE tasks SET responsible_id=NULL WHERE responsible_id=?", (uid,))
-        c.execute("DELETE FROM crm_users WHERE id=?", (uid,))
+        c.execute("UPDATE deals SET responsible_id=NULL WHERE responsible_id=? AND tenant_id=?", (uid, _T()))
+        c.execute("UPDATE tasks SET responsible_id=NULL WHERE responsible_id=? AND tenant_id=?", (uid, _T()))
+        c.execute("DELETE FROM crm_users WHERE id=? AND tenant_id=?", (uid, _T()))
     return {"ok": True}
 
 
 # ------------------------------------------------------------------ воронки и этапы
 def _pipelines(c):
-    ps = S.rows(c.execute("SELECT * FROM pipelines ORDER BY position, created_at").fetchall())
+    ps = S.rows(c.execute("SELECT * FROM pipelines WHERE tenant_id=? ORDER BY position, created_at", (_T(),)).fetchall())
     for p in ps:
-        p["stages"] = S.rows(c.execute("SELECT * FROM stages WHERE pipeline_id=? ORDER BY position", (p["id"],)).fetchall())
+        p["stages"] = S.rows(c.execute("SELECT * FROM stages WHERE pipeline_id=? AND tenant_id=? ORDER BY position", (p["id"], _T())).fetchall())
     return ps
 
 
@@ -105,7 +110,7 @@ DEFAULT_STAGES = [("Новая заявка", "#d6eaf8", "open"), ("В рабо�
 @router.post("/pipelines")
 def pipeline_create(body: dict = Body(...)):
     with session() as c:
-        pos = c.execute("SELECT COALESCE(MAX(position),0)+1 p FROM pipelines").fetchone()["p"]
+        pos = c.execute("SELECT COALESCE(MAX(position),0)+1 p FROM pipelines WHERE tenant_id=?", (_T(),)).fetchone()["p"]
         p = S.insert(c, "pipelines", {"name": body.get("name") or "Новая воронка", "position": pos})
         for i, (n, col, k) in enumerate(DEFAULT_STAGES):
             S.insert(c, "stages", {"pipeline_id": p["id"], "name": n, "color": col, "position": i, "kind": k})
@@ -118,7 +123,7 @@ def pipeline_update(pid: str, body: dict = Body(...)):
         _404(S.update(c, "pipelines", pid, _clean(body, "pipelines")), "Воронка")
         if "stage_order" in body:
             for i, sid in enumerate(body["stage_order"]):
-                c.execute("UPDATE stages SET position=? WHERE id=? AND pipeline_id=?", (i, sid, pid))
+                c.execute("UPDATE stages SET position=? WHERE id=? AND pipeline_id=? AND tenant_id=?", (i, sid, pid, _T()))
     return pipelines()
 
 
@@ -126,9 +131,9 @@ def pipeline_update(pid: str, body: dict = Body(...)):
 def pipeline_dup(pid: str):
     with session() as c:
         p = _404(S.get(c, "pipelines", pid), "Воронка")
-        pos = c.execute("SELECT COALESCE(MAX(position),0)+1 p FROM pipelines").fetchone()["p"]
+        pos = c.execute("SELECT COALESCE(MAX(position),0)+1 p FROM pipelines WHERE tenant_id=?", (_T(),)).fetchone()["p"]
         n = S.insert(c, "pipelines", {"name": p["name"] + " (копия)", "position": pos})
-        for s in S.rows(c.execute("SELECT * FROM stages WHERE pipeline_id=? ORDER BY position", (pid,)).fetchall()):
+        for s in S.rows(c.execute("SELECT * FROM stages WHERE pipeline_id=? AND tenant_id=? ORDER BY position", (pid, _T())).fetchall()):
             S.insert(c, "stages", {"pipeline_id": n["id"], "name": s["name"], "color": s["color"], "position": s["position"], "kind": s["kind"]})
     return pipelines()
 
@@ -136,11 +141,11 @@ def pipeline_dup(pid: str):
 @router.delete("/pipelines/{pid}")
 def pipeline_delete(pid: str):
     with session() as c:
-        if c.execute("SELECT COUNT(*) n FROM deals WHERE pipeline_id=?", (pid,)).fetchone()["n"]:
+        if c.execute("SELECT COUNT(*) n FROM deals WHERE pipeline_id=? AND tenant_id=?", (pid, _T())).fetchone()["n"]:
             raise HTTPException(400, "В воронке есть сделки — перенесите или удалите их")
-        if c.execute("SELECT COUNT(*) n FROM pipelines").fetchone()["n"] <= 1:
+        if c.execute("SELECT COUNT(*) n FROM pipelines WHERE tenant_id=?", (_T(),)).fetchone()["n"] <= 1:
             raise HTTPException(400, "Нельзя удалить последнюю воронку")
-        c.execute("DELETE FROM pipelines WHERE id=?", (pid,))
+        c.execute("DELETE FROM pipelines WHERE id=? AND tenant_id=?", (pid, _T()))
     return pipelines()
 
 
@@ -149,8 +154,8 @@ def stage_create(pid: str, body: dict = Body(default={})):
     with session() as c:
         _404(S.get(c, "pipelines", pid), "Воронка")
         # новый этап — перед закрывающими
-        pos = c.execute("SELECT COALESCE(MAX(position),-1)+1 p FROM stages WHERE pipeline_id=? AND kind='open'", (pid,)).fetchone()["p"]
-        c.execute("UPDATE stages SET position=position+1 WHERE pipeline_id=? AND position>=?", (pid, pos))
+        pos = c.execute("SELECT COALESCE(MAX(position),-1)+1 p FROM stages WHERE pipeline_id=? AND kind='open' AND tenant_id=?", (pid, _T())).fetchone()["p"]
+        c.execute("UPDATE stages SET position=position+1 WHERE pipeline_id=? AND position>=? AND tenant_id=?", (pid, pos, _T()))
         S.insert(c, "stages", {"pipeline_id": pid, "name": body.get("name") or "Новый этап", "color": body.get("color") or "#e8f6f3",
                                "position": pos, "kind": "open"})
     return pipelines()
@@ -167,7 +172,7 @@ def stage_update(sid: str, body: dict = Body(...)):
 def stage_dup(sid: str):
     with session() as c:
         s = _404(S.get(c, "stages", sid), "Этап")
-        c.execute("UPDATE stages SET position=position+1 WHERE pipeline_id=? AND position>?", (s["pipeline_id"], s["position"]))
+        c.execute("UPDATE stages SET position=position+1 WHERE pipeline_id=? AND position>? AND tenant_id=?", (s["pipeline_id"], s["position"], _T()))
         S.insert(c, "stages", {"pipeline_id": s["pipeline_id"], "name": s["name"] + " (копия)", "color": s["color"],
                                "position": s["position"] + 1, "kind": s["kind"]})
     return pipelines()
@@ -177,14 +182,14 @@ def stage_dup(sid: str):
 def stage_delete(sid: str, move_to: str = ""):
     with session() as c:
         _404(S.get(c, "stages", sid), "Этап")
-        n = c.execute("SELECT COUNT(*) n FROM deals WHERE stage_id=?", (sid,)).fetchone()["n"]
+        n = c.execute("SELECT COUNT(*) n FROM deals WHERE stage_id=? AND tenant_id=?", (sid, _T())).fetchone()["n"]
         if n:
             target = S.get(c, "stages", move_to) if move_to else None
             if not target:
                 raise HTTPException(400, f"На этапе {n} сделок — выберите этап, куда их перенести")
-            c.execute("UPDATE deals SET stage_id=?, pipeline_id=? WHERE stage_id=?", (target["id"], target["pipeline_id"], sid))
-        c.execute("DELETE FROM stages WHERE id=?", (sid,))
-        c.execute("UPDATE automations SET active=0 WHERE stage_id=?", (sid,))
+            c.execute("UPDATE deals SET stage_id=?, pipeline_id=? WHERE stage_id=? AND tenant_id=?", (target["id"], target["pipeline_id"], sid, _T()))
+        c.execute("DELETE FROM stages WHERE id=? AND tenant_id=?", (sid, _T()))
+        c.execute("UPDATE automations SET active=0 WHERE stage_id=? AND tenant_id=?", (sid, _T()))
     return pipelines()
 
 
@@ -206,7 +211,7 @@ LEFT JOIN orders o ON o.id=d.order_id
 @router.get("/deals")
 def deals(pipeline_id: str = "", q: str = "", responsible_id: str = "", order_id: str = "", contact_id: str = "",
           company_id: str = "", state: str = ""):
-    sql, args = DEAL_SELECT + " WHERE 1=1", []
+    sql, args = DEAL_SELECT + " WHERE d.tenant_id=?", [_T()]
     for col, val in (("d.pipeline_id", pipeline_id), ("d.responsible_id", responsible_id), ("d.order_id", order_id),
                      ("d.contact_id", contact_id), ("d.company_id", company_id)):
         if val:
@@ -224,13 +229,13 @@ def deals(pipeline_id: str = "", q: str = "", responsible_id: str = "", order_id
 
 
 def _deal_full(c, did: str) -> dict:
-    d = _404(S.row(c.execute(DEAL_SELECT + " WHERE d.id=?", (did,)).fetchone()), "Сделка")
+    d = _404(S.row(c.execute(DEAL_SELECT + " WHERE d.id=? AND d.tenant_id=?", (did, _T())).fetchone()), "Сделка")
     d["contact"] = S.get(c, "contacts", d["contact_id"]) if d["contact_id"] else None
     d["company"] = S.get(c, "companies", d["company_id"]) if d["company_id"] else None
-    d["events"] = S.rows(c.execute("SELECT * FROM events WHERE deal_id=? ORDER BY created_at DESC", (did,)).fetchall())
-    d["tasks"] = S.rows(c.execute("SELECT * FROM tasks WHERE deal_id=? ORDER BY done, due_at", (did,)).fetchall())
+    d["events"] = S.rows(c.execute("SELECT * FROM events WHERE deal_id=? AND tenant_id=? ORDER BY created_at DESC", (did, _T())).fetchall())
+    d["tasks"] = S.rows(c.execute("SELECT * FROM tasks WHERE deal_id=? AND tenant_id=? ORDER BY done, due_at", (did, _T())).fetchall())
     if d["order_id"]:
-        d["products"] = [dict(r) for r in c.execute("SELECT id, name FROM products WHERE order_id=? ORDER BY position", (d["order_id"],))]
+        d["products"] = [dict(r) for r in c.execute("SELECT id, name FROM products WHERE order_id=? AND tenant_id=? ORDER BY position", (d["order_id"], _T()))]
     return d
 
 
@@ -285,7 +290,7 @@ def deal_dup(did: str, request: Request):
 @router.delete("/deals/{did}")
 def deal_delete(did: str):
     with session() as c:
-        c.execute("DELETE FROM deals WHERE id=?", (did,))
+        c.execute("DELETE FROM deals WHERE id=? AND tenant_id=?", (did, _T()))
     return {"ok": True}
 
 
@@ -294,7 +299,9 @@ def deal_order(did: str, body: dict = Body(default={})):
     with session() as c:
         _404(S.get(c, "deals", did), "Сделка")
         if body.get("order_id"):
-            c.execute("UPDATE deals SET order_id=?, updated_at=? WHERE id=?", (body["order_id"], now_iso(), did))
+            if not c.execute("SELECT 1 FROM orders WHERE id=? AND tenant_id=?", (body["order_id"], _T())).fetchone():
+                raise HTTPException(404, "Заказ не найден")
+            c.execute("UPDATE deals SET order_id=?, updated_at=? WHERE id=? AND tenant_id=?", (body["order_id"], now_iso(), did, _T()))
             S.add_event(c, deal_id=did, kind="system", text="Сделка привязана к заказу")
         else:
             S.create_order_for_deal(c, did)
@@ -324,14 +331,14 @@ def deal_message(did: str, request: Request, body: dict = Body(...)):
 @router.put("/events/{eid}")
 def event_update(eid: str, body: dict = Body(...)):
     with session() as c:
-        c.execute("UPDATE events SET text=? WHERE id=? AND kind='note'", (body.get("text") or "", eid))
+        c.execute("UPDATE events SET text=? WHERE id=? AND kind='note' AND tenant_id=?", (body.get("text") or "", eid, _T()))
     return {"ok": True}
 
 
 @router.delete("/events/{eid}")
 def event_delete(eid: str):
     with session() as c:
-        c.execute("DELETE FROM events WHERE id=? AND kind='note'", (eid,))
+        c.execute("DELETE FROM events WHERE id=? AND kind='note' AND tenant_id=?", (eid, _T()))
     return {"ok": True}
 
 
@@ -340,8 +347,8 @@ def event_delete(eid: str):
 def contacts(q: str = "", company_id: str = ""):
     sql = """SELECT ct.*, co.name AS company_name,
              (SELECT COUNT(*) FROM deals d WHERE d.contact_id=ct.id) AS deals_count
-             FROM contacts ct LEFT JOIN companies co ON co.id=ct.company_id WHERE 1=1"""
-    args: list = []
+             FROM contacts ct LEFT JOIN companies co ON co.id=ct.company_id WHERE ct.tenant_id=?"""
+    args: list = [_T()]
     if q:
         sql += " AND (ct.name LIKE ? OR ct.phone LIKE ? OR ct.email LIKE ? OR co.name LIKE ? OR ct.phone_norm LIKE ?)"
         args += [f"%{q}%"] * 4 + [f"%{S.norm_phone(q) or q}%"]
@@ -355,13 +362,13 @@ def contacts(q: str = "", company_id: str = ""):
 def _entity_full(c, table: str, eid: str) -> dict:
     e = _404(S.get(c, table, eid))
     key = "contact_id" if table == "contacts" else "company_id"
-    e["deals"] = S.rows(c.execute(DEAL_SELECT + f" WHERE d.{key}=? ORDER BY d.created_at DESC", (eid,)).fetchall())
+    e["deals"] = S.rows(c.execute(DEAL_SELECT + f" WHERE d.{key}=? AND d.tenant_id=? ORDER BY d.created_at DESC", (eid, _T())).fetchall())
     if table == "contacts":
         e["company"] = S.get(c, "companies", e["company_id"]) if e["company_id"] else None
-        e["events"] = S.rows(c.execute("SELECT * FROM events WHERE contact_id=? ORDER BY created_at DESC LIMIT 200", (eid,)).fetchall())
-        e["tasks"] = S.rows(c.execute("SELECT * FROM tasks WHERE contact_id=? ORDER BY done, due_at", (eid,)).fetchall())
+        e["events"] = S.rows(c.execute("SELECT * FROM events WHERE contact_id=? AND tenant_id=? ORDER BY created_at DESC LIMIT 200", (eid, _T())).fetchall())
+        e["tasks"] = S.rows(c.execute("SELECT * FROM tasks WHERE contact_id=? AND tenant_id=? ORDER BY done, due_at", (eid, _T())).fetchall())
     else:
-        e["contacts"] = S.rows(c.execute("SELECT * FROM contacts WHERE company_id=? ORDER BY name", (eid,)).fetchall())
+        e["contacts"] = S.rows(c.execute("SELECT * FROM contacts WHERE company_id=? AND tenant_id=? ORDER BY name", (eid, _T())).fetchall())
     return e
 
 
@@ -399,7 +406,7 @@ def contact_dup(cid: str):
 @router.delete("/contacts/{cid}")
 def contact_delete(cid: str):
     with session() as c:
-        c.execute("DELETE FROM contacts WHERE id=?", (cid,))
+        c.execute("DELETE FROM contacts WHERE id=? AND tenant_id=?", (cid, _T()))
     return {"ok": True}
 
 
@@ -417,8 +424,8 @@ def contact_message(cid: str, request: Request, body: dict = Body(...)):
 @router.get("/companies")
 def companies(q: str = ""):
     sql = """SELECT co.*, (SELECT COUNT(*) FROM contacts ct WHERE ct.company_id=co.id) AS contacts_count,
-             (SELECT COUNT(*) FROM deals d WHERE d.company_id=co.id) AS deals_count FROM companies co WHERE 1=1"""
-    args: list = []
+             (SELECT COUNT(*) FROM deals d WHERE d.company_id=co.id) AS deals_count FROM companies co WHERE co.tenant_id=?"""
+    args: list = [_T()]
     if q:
         sql += " AND (co.name LIKE ? OR co.phone LIKE ? OR co.email LIKE ? OR co.inn LIKE ?)"
         args += [f"%{q}%"] * 4
@@ -457,7 +464,7 @@ def company_dup(cid: str):
 @router.delete("/companies/{cid}")
 def company_delete(cid: str):
     with session() as c:
-        c.execute("DELETE FROM companies WHERE id=?", (cid,))
+        c.execute("DELETE FROM companies WHERE id=? AND tenant_id=?", (cid, _T()))
     return {"ok": True}
 
 
@@ -469,7 +476,7 @@ LEFT JOIN crm_users u ON u.id=t.responsible_id"""
 
 @router.get("/tasks")
 def tasks(scope: str = "open", responsible_id: str = "", date_from: str = "", date_to: str = ""):
-    sql, args = TASK_SELECT + " WHERE 1=1", []
+    sql, args = TASK_SELECT + " WHERE t.tenant_id=?", [_T()]
     today = date.today().isoformat()
     if scope == "open":
         sql += " AND t.done=0"
@@ -527,7 +534,7 @@ def task_complete(tid: str, request: Request, body: dict = Body(default={})):
 @router.post("/tasks/{tid}/reopen")
 def task_reopen(tid: str):
     with session() as c:
-        c.execute("UPDATE tasks SET done=0, done_at=NULL, updated_at=? WHERE id=?", (now_iso(), tid))
+        c.execute("UPDATE tasks SET done=0, done_at=NULL, updated_at=? WHERE id=? AND tenant_id=?", (now_iso(), tid, _T()))
         return S.get(c, "tasks", tid)
 
 
@@ -543,7 +550,7 @@ def task_dup(tid: str, request: Request):
 @router.delete("/tasks/{tid}")
 def task_delete(tid: str):
     with session() as c:
-        c.execute("DELETE FROM tasks WHERE id=?", (tid,))
+        c.execute("DELETE FROM tasks WHERE id=? AND tenant_id=?", (tid, _T()))
     return {"ok": True}
 
 
@@ -551,7 +558,7 @@ def task_delete(tid: str):
 @router.get("/automations")
 def automations():
     with session() as c:
-        return S.rows(c.execute("SELECT * FROM automations ORDER BY created_at").fetchall())
+        return S.rows(c.execute("SELECT * FROM automations WHERE tenant_id=? ORDER BY created_at", (_T(),)).fetchall())
 
 
 @router.post("/automations")
@@ -567,7 +574,7 @@ def automation_update(aid: str, body: dict = Body(...)):
     with session() as c:
         v = _clean(body, "automations")
         if "data" in v:  # действия заменяются целиком
-            c.execute("UPDATE automations SET data=? WHERE id=?", (json.dumps(v.pop("data"), ensure_ascii=False), aid))
+            c.execute("UPDATE automations SET data=? WHERE id=? AND tenant_id=?", (json.dumps(v.pop("data"), ensure_ascii=False), aid, _T()))
         return _404(S.update(c, "automations", aid, v), "Правило")
 
 
@@ -582,7 +589,7 @@ def automation_dup(aid: str):
 @router.delete("/automations/{aid}")
 def automation_delete(aid: str):
     with session() as c:
-        c.execute("DELETE FROM automations WHERE id=?", (aid,))
+        c.execute("DELETE FROM automations WHERE id=? AND tenant_id=?", (aid, _T()))
     return {"ok": True}
 
 
@@ -598,7 +605,7 @@ def _public(ch: dict, base: str) -> dict:
 def channels(request: Request):
     base = str(request.base_url)
     with session() as c:
-        return [_public(ch, base) for ch in S.rows(c.execute("SELECT * FROM channels ORDER BY created_at").fetchall())]
+        return [_public(ch, base) for ch in S.rows(c.execute("SELECT * FROM channels WHERE tenant_id=? ORDER BY created_at", (_T(),)).fetchall())]
 
 
 @router.post("/channels")
@@ -618,7 +625,7 @@ def channel_update(cid: str, request: Request, body: dict = Body(...)):
         cur = _404(S.get(c, "channels", cid), "Канал")
         v = {k: body[k] for k in ("name", "active") if k in body}
         if "data" in body:
-            c.execute("UPDATE channels SET data=? WHERE id=?", (json.dumps(merge_config(cur["data"], body["data"]), ensure_ascii=False), cid))
+            c.execute("UPDATE channels SET data=? WHERE id=? AND tenant_id=?", (json.dumps(merge_config(cur["data"], body["data"]), ensure_ascii=False), cid, _T()))
         if body.get("regenerate_token"):
             v["token"] = secrets.token_urlsafe(18)
         return _public(S.update(c, "channels", cid, v), str(request.base_url))
@@ -636,7 +643,7 @@ def channel_dup(cid: str, request: Request):
 @router.delete("/channels/{cid}")
 def channel_delete(cid: str):
     with session() as c:
-        c.execute("DELETE FROM channels WHERE id=?", (cid,))
+        c.execute("DELETE FROM channels WHERE id=? AND tenant_id=?", (cid, _T()))
     return {"ok": True}
 
 
@@ -670,10 +677,10 @@ def summary():
     today = date.today().isoformat()
     with session() as c:
         return {
-            "tasks_overdue": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND due_at < ?", (today,)).fetchone()["n"],
-            "tasks_today": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND substr(due_at,1,10)=?", (today,)).fetchone()["n"],
-            "new_messages": c.execute("SELECT COUNT(*) n FROM events WHERE kind IN ('message_in','email_in','call') AND created_at >= ?",
-                                      (today,)).fetchone()["n"],
+            "tasks_overdue": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND due_at < ? AND tenant_id=?", (today, _T())).fetchone()["n"],
+            "tasks_today": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND substr(due_at,1,10)=? AND tenant_id=?", (today, _T())).fetchone()["n"],
+            "new_messages": c.execute("SELECT COUNT(*) n FROM events WHERE kind IN ('message_in','email_in','call') AND created_at >= ? AND tenant_id=?",
+                                      (today, _T())).fetchone()["n"],
         }
 
 
@@ -702,14 +709,15 @@ async def _payload(request: Request) -> dict:
 @inbound.post("/{cid}/{token}")
 @inbound.get("/{cid}/{token}")
 async def inbound_hook(cid: str, token: str, request: Request):
+    # без входа в систему: доступ по секретному ключу канала; данные — в организацию канала
     with session() as c:
-        ch = S.get(c, "channels", cid)
+        ch = channel_any(c, cid)
         if not ch or not secrets.compare_digest(ch["token"], token) or not ch["active"]:
             raise HTTPException(404, "Канал не найден")
     payload = await _payload(request)
     if request.method == "GET" and not payload:
         return {"ok": True, "channel": ch["name"]}
-    with session() as c:
+    with auth.use_tenant(ch["tenant_id"]), session() as c:
         try:
             return handle_inbound(c, ch, payload)
         except ValueError as e:

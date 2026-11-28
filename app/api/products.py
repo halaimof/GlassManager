@@ -8,7 +8,7 @@ import zipfile
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import Response
 
-from .. import repo
+from .. import auth, repo
 from ..db import session
 from ..engine import resolve
 from ..engine.model import empty_product_data, new_panel, normalize, remap_ids
@@ -95,7 +95,7 @@ def preview(body: dict = Body(...)):
 @router.delete("/products/{pid}")
 def delete_product(pid: str):
     with session() as c:
-        if not c.execute("DELETE FROM products WHERE id=?", (pid,)).rowcount:
+        if not c.execute("DELETE FROM products WHERE id=? AND tenant_id=?", (pid, auth.tenant_id())).rowcount:
             raise HTTPException(404, "Изделие не найдено")
     return {"ok": True}
 
@@ -140,7 +140,8 @@ def save_as_template(pid: str, body: dict = Body(default={})):
     tdata = template_from_product(p["data"])
     tdata["kind"] = p["kind"]
     tdata["description"] = body.get("description") or f"Создан из изделия «{p['name']}»"
-    item = repo.lib_create("construction_templates", body.get("name") or f"{p['name']} — шаблон", tdata)
+    item = repo.lib_create("construction_templates", body.get("name") or f"{p['name']} — шаблон", tdata,
+                           owner=auth.tenant_id())
     return item
 
 

@@ -96,7 +96,7 @@ def test_migration_keeps_v1_data(tmp_path):
         conn.execute("INSERT INTO orders(id, number, created_at, updated_at) VALUES ('o1', '77', 'x', 'x')")
         conn.commit()
         conn.close()
-        assert db.migrate() == [2]
+        assert db.migrate() == [2, 3]
         conn = sqlite3.connect(path)
         assert conn.execute("SELECT number FROM orders WHERE id='o1'").fetchone()[0] == "77"
         assert conn.execute("SELECT COUNT(*) FROM deals").fetchone()[0] == 0

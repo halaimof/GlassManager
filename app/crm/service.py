@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import Any
 
+from .. import auth
 from ..db import dumps, new_id, now_iso
 
 TASK_KINDS = {
@@ -31,6 +32,11 @@ AUTOMATION_ACTIONS = {
     "create_order": "Создать заказ из сделки", "set_responsible": "Назначить ответственного",
     "send_message": "Отправить сообщение клиенту", "move_stage": "Перевести на этап",
 }
+
+
+def _t() -> str:
+    """Текущая организация — все данные CRM принадлежат ей."""
+    return auth.tenant_id()
 
 
 def row(r: sqlite3.Row | None) -> dict | None:
@@ -76,15 +82,15 @@ HAS_DATA = {"crm_users", "companies", "contacts", "deals", "tasks", "automations
 
 
 def get(c, table: str, rid: str) -> dict | None:
-    return row(c.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)).fetchone())
+    return row(c.execute(f"SELECT * FROM {table} WHERE id=? AND tenant_id=?", (rid, _t())).fetchone())
 
 
 def insert(c, table: str, values: dict, rid: str | None = None) -> dict:
     fields = TABLE_FIELDS[table]
     rid = rid or new_id()
     ts = now_iso()
-    cols = ["id"] + [f for f in fields if f in values] + ["created_at", "updated_at"]
-    vals = [rid] + [values[f] for f in fields if f in values] + [ts, ts]
+    cols = ["id"] + [f for f in fields if f in values] + ["created_at", "updated_at", "tenant_id"]
+    vals = [rid] + [values[f] for f in fields if f in values] + [ts, ts, _t()]
     if table in HAS_DATA:
         cols.append("data")
         vals.append(dumps(values.get("data") or {}))
@@ -114,32 +120,33 @@ def update(c, table: str, rid: str, values: dict) -> dict | None:
         vals.append(norm_phone(values["phone"]))
     sets.append("updated_at=?")
     vals.append(now_iso())
-    c.execute(f"UPDATE {table} SET {', '.join(sets)} WHERE id=?", (*vals, rid))
+    c.execute(f"UPDATE {table} SET {', '.join(sets)} WHERE id=? AND tenant_id=?", (*vals, rid, _t()))
     return get(c, table, rid)
 
 
 # ------------------------------------------------------------------ лента событий
 def add_event(c, *, deal_id=None, contact_id=None, kind="note", text="", data=None, author="") -> dict:
     eid = new_id()
-    c.execute("INSERT INTO events(id, deal_id, contact_id, kind, text, data, author, created_at) VALUES (?,?,?,?,?,?,?,?)",
-              (eid, deal_id, contact_id, kind, text, dumps(data or {}), author, now_iso()))
+    c.execute("INSERT INTO events(id, deal_id, contact_id, kind, text, data, author, created_at, tenant_id) VALUES (?,?,?,?,?,?,?,?,?)",
+              (eid, deal_id, contact_id, kind, text, dumps(data or {}), author, now_iso(), _t()))
     return row(c.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone())
 
 
 # ------------------------------------------------------------------ контакты
 def find_contact(c, *, phone=None, email=None, telegram_chat_id=None) -> dict | None:
     if telegram_chat_id:
-        r = c.execute("SELECT * FROM contacts WHERE json_extract(data, '$.telegram_chat_id')=?",
-                      (str(telegram_chat_id),)).fetchone()
+        r = c.execute("SELECT * FROM contacts WHERE json_extract(data, '$.telegram_chat_id')=? AND tenant_id=?",
+                      (str(telegram_chat_id), _t())).fetchone()
         if r:
             return row(r)
     pn = norm_phone(phone)
     if len(pn) >= 6:
-        r = c.execute("SELECT * FROM contacts WHERE phone_norm=? ORDER BY created_at LIMIT 1", (pn,)).fetchone()
+        r = c.execute("SELECT * FROM contacts WHERE phone_norm=? AND tenant_id=? ORDER BY created_at LIMIT 1", (pn, _t())).fetchone()
         if r:
             return row(r)
     if email:
-        r = c.execute("SELECT * FROM contacts WHERE lower(email)=lower(?) ORDER BY created_at LIMIT 1", (email.strip(),)).fetchone()
+        r = c.execute("SELECT * FROM contacts WHERE lower(email)=lower(?) AND tenant_id=? ORDER BY created_at LIMIT 1",
+                      (email.strip(), _t())).fetchone()
         if r:
             return row(r)
     return None
@@ -170,18 +177,18 @@ def find_or_create_contact(c, *, name="", phone="", email="", data=None, source=
 
 # ------------------------------------------------------------------ сделки
 def default_pipeline(c) -> dict | None:
-    return row(c.execute("SELECT * FROM pipelines ORDER BY position, created_at LIMIT 1").fetchone())
+    return row(c.execute("SELECT * FROM pipelines WHERE tenant_id=? ORDER BY position, created_at LIMIT 1", (_t(),)).fetchone())
 
 
 def first_stage(c, pipeline_id: str) -> dict | None:
-    return row(c.execute("SELECT * FROM stages WHERE pipeline_id=? AND kind='open' ORDER BY position LIMIT 1",
-                         (pipeline_id,)).fetchone())
+    return row(c.execute("SELECT * FROM stages WHERE pipeline_id=? AND kind='open' AND tenant_id=? ORDER BY position LIMIT 1",
+                         (pipeline_id, _t())).fetchone())
 
 
 def open_deal_of_contact(c, contact_id: str) -> dict | None:
     return row(c.execute(
         """SELECT d.* FROM deals d JOIN stages s ON s.id=d.stage_id
-           WHERE d.contact_id=? AND s.kind='open' ORDER BY d.updated_at DESC LIMIT 1""", (contact_id,)).fetchone())
+           WHERE d.contact_id=? AND s.kind='open' AND d.tenant_id=? ORDER BY d.updated_at DESC LIMIT 1""", (contact_id, _t())).fetchone())
 
 
 def create_deal(c, values: dict, author="") -> dict:
@@ -193,7 +200,7 @@ def create_deal(c, values: dict, author="") -> dict:
         st = first_stage(c, v["pipeline_id"])
         v["stage_id"] = st["id"] if st else None
     if not v.get("responsible_id"):
-        u = c.execute("SELECT id FROM crm_users WHERE active=1 ORDER BY created_at LIMIT 1").fetchone()
+        u = c.execute("SELECT id FROM crm_users WHERE active=1 AND tenant_id=? ORDER BY created_at LIMIT 1", (_t(),)).fetchone()
         v["responsible_id"] = u["id"] if u else None
     if not v.get("name"):
         contact = get(c, "contacts", v["contact_id"]) if v.get("contact_id") else None
@@ -203,7 +210,7 @@ def create_deal(c, values: dict, author="") -> dict:
         if contact and contact.get("company_id"):
             v["company_id"] = contact["company_id"]
     deal = insert(c, "deals", v)
-    c.execute("UPDATE deals SET stage_changed_at=? WHERE id=?", (now_iso(), deal["id"]))
+    c.execute("UPDATE deals SET stage_changed_at=? WHERE id=? AND tenant_id=?", (now_iso(), deal["id"], _t()))
     stage = get(c, "stages", deal["stage_id"]) if deal["stage_id"] else None
     add_event(c, deal_id=deal["id"], contact_id=deal["contact_id"], kind="created",
               text=f"Сделка создана{(' на этапе «' + stage['name'] + '»') if stage else ''}",
@@ -224,8 +231,8 @@ def move_deal(c, deal_id: str, stage_id: str, author="", reason: str = "", _dept
         raise ValueError("Этап не найден")
     ts = now_iso()
     closed_at = ts if new["kind"] in ("won", "lost") else None
-    c.execute("UPDATE deals SET stage_id=?, pipeline_id=?, stage_changed_at=?, closed_at=?, updated_at=? WHERE id=?",
-              (stage_id, new["pipeline_id"], ts, closed_at, ts, deal_id))
+    c.execute("UPDATE deals SET stage_id=?, pipeline_id=?, stage_changed_at=?, closed_at=?, updated_at=? WHERE id=? AND tenant_id=?",
+              (stage_id, new["pipeline_id"], ts, closed_at, ts, deal_id, _t()))
     if reason:
         update(c, "deals", deal_id, {"data": {"lost_reason": reason}})
     add_event(c, deal_id=deal_id, contact_id=deal["contact_id"], kind="stage",
@@ -245,16 +252,16 @@ def create_order_for_deal(c, deal_id: str) -> str:
     if deal.get("order_id"):
         return deal["order_id"]
     contact = get(c, "contacts", deal["contact_id"]) if deal["contact_id"] else None
-    nums = [r["number"] for r in c.execute("SELECT number FROM orders")]
+    nums = [r["number"] for r in c.execute("SELECT number FROM orders WHERE tenant_id=?", (_t(),))]
     ints = [int(x) for x in nums if str(x).isdigit()]
     number = str(max(ints) + 1 if ints else 1)
     oid = new_id()
     ts = now_iso()
-    c.execute("INSERT INTO orders(id, number, client, phone, date, comment, status, data, created_at, updated_at) "
-              "VALUES (?,?,?,?,?,?,?,?,?,?)",
+    c.execute("INSERT INTO orders(id, number, client, phone, date, comment, status, data, created_at, updated_at, tenant_id) "
+              "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
               (oid, number, contact["name"] if contact else deal["name"], contact["phone"] if contact else "",
-               ts[:10], deal["name"], "measure", "{}", ts, ts))
-    c.execute("UPDATE deals SET order_id=?, updated_at=? WHERE id=?", (oid, ts, deal_id))
+               ts[:10], deal["name"], "measure", "{}", ts, ts, _t()))
+    c.execute("UPDATE deals SET order_id=?, updated_at=? WHERE id=? AND tenant_id=?", (oid, ts, deal_id, _t()))
     add_event(c, deal_id=deal_id, contact_id=deal["contact_id"], kind="system", text=f"Создан заказ №{number}",
               data={"order_id": oid})
     return oid
@@ -282,8 +289,8 @@ def complete_task(c, task_id: str, result: str = "", author="") -> dict:
     t = get(c, "tasks", task_id)
     if not t:
         raise ValueError("Задача не найдена")
-    c.execute("UPDATE tasks SET done=1, done_at=?, result=?, updated_at=? WHERE id=?",
-              (now_iso(), result or "", now_iso(), task_id))
+    c.execute("UPDATE tasks SET done=1, done_at=?, result=?, updated_at=? WHERE id=? AND tenant_id=?",
+              (now_iso(), result or "", now_iso(), task_id, _t()))
     add_event(c, deal_id=t["deal_id"], contact_id=t["contact_id"], kind="task_done",
               text=f"Выполнено: {t['text']}" + (f". Результат: {result}" if result else ""),
               data={"task_id": task_id}, author=author)
@@ -304,7 +311,7 @@ def fmt_dt(s: str | None) -> str:
 def render_template(c, text: str, deal: dict) -> str:
     contact = get(c, "contacts", deal["contact_id"]) if deal.get("contact_id") else None
     stage = get(c, "stages", deal["stage_id"]) if deal.get("stage_id") else None
-    order = row(c.execute("SELECT * FROM orders WHERE id=?", (deal["order_id"],)).fetchone()) if deal.get("order_id") else None
+    order = row(c.execute("SELECT * FROM orders WHERE id=? AND tenant_id=?", (deal["order_id"], _t())).fetchone()) if deal.get("order_id") else None
     repl = {
         "{name}": deal["name"], "{contact}": contact["name"] if contact else "", "{phone}": contact["phone"] if contact else "",
         "{amount}": f"{deal['amount']:,.0f}".replace(",", " "), "{stage}": stage["name"] if stage else "",
@@ -316,8 +323,8 @@ def render_template(c, text: str, deal: dict) -> str:
 
 
 def run_automations(c, trigger: str, deal_id: str, *, stage_id: str | None = None, author="", depth: int = 1) -> None:
-    sql = "SELECT * FROM automations WHERE active=1 AND trigger=?"
-    args: list = [trigger]
+    sql = "SELECT * FROM automations WHERE active=1 AND trigger=? AND tenant_id=?"
+    args: list = [trigger, _t()]
     if trigger == "stage_enter":
         sql += " AND stage_id=?"
         args.append(stage_id)
@@ -353,7 +360,7 @@ def _run_action(c, act: dict, deal: dict, auto: dict, depth: int) -> None:
     elif t == "set_order_status" and act.get("status"):
         oid = deal.get("order_id") or (create_order_for_deal(c, deal["id"]) if act.get("create_if_missing") else None)
         if oid:
-            c.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?", (act["status"], now_iso(), oid))
+            c.execute("UPDATE orders SET status=?, updated_at=? WHERE id=? AND tenant_id=?", (act["status"], now_iso(), oid, _t()))
             add_event(c, deal_id=deal["id"], kind="system", text=f"Статус заказа изменён: {act['status']}", author=by)
     elif t == "move_stage" and act.get("stage_id"):
         move_deal(c, deal["id"], act["stage_id"], author=by, _depth=depth)

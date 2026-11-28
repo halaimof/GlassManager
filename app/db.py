@@ -166,7 +166,60 @@ MIGRATIONS: list[tuple[int, str, str | Callable[[sqlite3.Connection], None]]] = 
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         )
     """),
+    (3, "Вход по логину, организации (арендаторы), разделение данных", lambda c: _migration_3(c)),
 ]
+
+TENANT_TABLES = ("orders", "products", "crm_users", "companies", "contacts", "pipelines", "stages", "deals",
+                 "tasks", "events", "automations", "channels")
+
+
+def _migration_3(c: sqlite3.Connection) -> None:
+    import os
+    import secrets as _secrets
+
+    from .config import DATA_DIR
+
+    ts = now_iso()
+    c.execute("""CREATE TABLE tenants(id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
+                 data TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE users(id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                 login TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
+                 role TEXT NOT NULL DEFAULT 'user', active INTEGER NOT NULL DEFAULT 1, last_login TEXT,
+                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    c.execute("CREATE UNIQUE INDEX idx_users_login ON users(login COLLATE NOCASE)")
+    c.execute("""CREATE TABLE sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 created_at TEXT NOT NULL, expires_at TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '')""")
+    tid = new_id()
+    c.execute("INSERT INTO tenants(id, name, active, data, created_at, updated_at) VALUES (?,?,1,'{}',?,?)",
+              (tid, "Основная организация", ts, ts))
+    for t in TENANT_TABLES:
+        c.execute(f"ALTER TABLE {t} ADD COLUMN tenant_id TEXT")
+        c.execute(f"UPDATE {t} SET tenant_id=?", (tid,))
+        c.execute(f"CREATE INDEX idx_{t}_tenant ON {t}(tenant_id)")
+    # библиотека и DXF: NULL — общая база (ведёт администратор)
+    for t in ("library", "dxf_files"):
+        c.execute(f"ALTER TABLE {t} ADD COLUMN tenant_id TEXT")
+        c.execute(f"CREATE INDEX idx_{t}_tenant ON {t}(tenant_id)")
+    # настройки компании и признак стартовой CRM — у каждой организации свои
+    for key in ("company", "crm_seeded"):
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        if r:
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (f"{key}:{tid}", r["value"]))
+    # администратор
+    pwd = os.environ.get("GLASSCAD_ADMIN_PASSWORD") or _secrets.token_urlsafe(9)
+    from .auth import hash_password
+
+    c.execute("INSERT INTO users(id, tenant_id, login, name, password_hash, role, active, created_at, updated_at) "
+              "VALUES (?,?,?,?,?,?,1,?,?)", (new_id(), tid, "admin", "Администратор", hash_password(pwd), "admin", ts, ts))
+    if not os.environ.get("GLASSCAD_ADMIN_PASSWORD"):
+        f = DATA_DIR / "initial_admin_password.txt"
+        f.write_text(f"Логин: admin\nПароль: {pwd}\n(смените пароль после входа: Настройки → Сменить пароль, затем удалите этот файл)\n",
+                     encoding="utf-8")
+        try:
+            os.chmod(f, 0o600)
+        except OSError:
+            pass
+
 
 
 def _current_version(conn: sqlite3.Connection) -> int:

@@ -132,5 +132,28 @@ def seed() -> None:
                       {"d": 10, "x": {"ref": "left", "value": 80}, "y": {"ref": "top", "value": 60}}],
         }],
     })
-    repo.settings_set({"seeded": True, "company": {"name": "GlassCAD", "tagline": "Душевые кабины и стеклянные конструкции",
-                                                   "phone": "", "email": "", "address": ""}})
+    repo.settings_set({"seeded": True})
+
+
+DEFAULT_COMPANY = {"name": "GlassCAD", "tagline": "Душевые кабины и стеклянные конструкции", "phone": "", "email": "", "address": ""}
+
+
+def seed_tenant(tid: str, company_name: str | None = None) -> None:
+    """Стартовые данные организации: реквизиты для PDF и CRM (воронка, правила, канал заявок)."""
+    from .crm.seed import seed_crm
+
+    if repo.tenant_setting("company", None, tid) is None:
+        comp = dict(DEFAULT_COMPANY)
+        if company_name:
+            comp["name"] = company_name
+        repo.set_tenant_setting("company", comp, tid)
+    seed_crm(tid)
+
+
+def seed_all_tenants() -> None:
+    from .db import session
+
+    with session() as c:
+        tenants = [(r["id"], r["name"]) for r in c.execute("SELECT id, name FROM tenants")]
+    for tid, name in tenants:
+        seed_tenant(tid)

@@ -19,6 +19,7 @@ import time
 import urllib.request
 from email.message import EmailMessage
 
+from .. import auth
 from ..db import dumps, now_iso, session
 from .service import (add_event, create_deal, create_task, due_from, find_or_create_contact, get,
                       open_deal_of_contact, rows)
@@ -181,8 +182,11 @@ def _http_send(cfg: dict, phone: str, text: str, contact: dict) -> None:
     _http(url, data={"to": phone, "phone": phone, "text": text, "name": contact["name"]}, headers=headers)
 
 
-def active_channels(c, kind: str | None = None) -> list[dict]:
+def active_channels(c, kind: str | None = None, all_tenants: bool = False) -> list[dict]:
     sql, args = "SELECT * FROM channels WHERE active=1", []
+    if not all_tenants:
+        sql += " AND tenant_id=?"
+        args.append(auth.tenant_id())
     if kind:
         sql += " AND kind=?"
         args.append(kind)
@@ -308,6 +312,12 @@ def poll_email(c, ch: dict) -> int:
     return n
 
 
+def channel_any(c, ch_id: str) -> dict | None:
+    """Канал без учёта текущей организации (входящие webhook, фоновый опрос)."""
+    from .service import row
+    return row(c.execute("SELECT * FROM channels WHERE id=?", (ch_id,)).fetchone())
+
+
 def poll_channel(ch_id: str) -> int:
     with session() as c:
         ch = get(c, "channels", ch_id)
@@ -334,7 +344,7 @@ class Poller(threading.Thread):
         while not self.stop_event.wait(15):
             try:
                 with session() as c:
-                    chans = [ch for ch in active_channels(c) if ch["kind"] in ("telegram", "email")]
+                    chans = [ch for ch in active_channels(c, all_tenants=True) if ch["kind"] in ("telegram", "email")]
                 # ещё не настроенные каналы не опрашиваем (иначе журнал засоряется ошибками)
                 chans = [ch for ch in chans if (ch["data"] or {}).get("bot_token" if ch["kind"] == "telegram" else "imap_host")]
                 for ch in chans:
@@ -343,7 +353,8 @@ class Poller(threading.Thread):
                         continue
                     self.last[ch["id"]] = time.time()
                     try:
-                        poll_channel(ch["id"])
+                        with auth.use_tenant(ch["tenant_id"]):
+                            poll_channel(ch["id"])
                     except Exception as e:  # noqa: BLE001
                         log.warning("Канал %s: %s", ch["name"], e)
             except Exception as e:  # noqa: BLE001

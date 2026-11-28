@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime
 
+from .. import auth
 from .service import rows
 
 
@@ -12,14 +13,15 @@ def _in(s: str | None, a: str, b: str) -> bool:
 
 
 def analytics(c, pipeline_id: str | None, date_from: str, date_to: str) -> dict:
+    T = auth.tenant_id()
     if not pipeline_id:
-        p = c.execute("SELECT id FROM pipelines ORDER BY position, created_at LIMIT 1").fetchone()
+        p = c.execute("SELECT id FROM pipelines WHERE tenant_id=? ORDER BY position, created_at LIMIT 1", (T,)).fetchone()
         pipeline_id = p["id"] if p else None
-    stages = rows(c.execute("SELECT * FROM stages WHERE pipeline_id=? ORDER BY position", (pipeline_id,)).fetchall())
+    stages = rows(c.execute("SELECT * FROM stages WHERE pipeline_id=? AND tenant_id=? ORDER BY position", (pipeline_id, T)).fetchall())
     skind = {s["id"]: s["kind"] for s in stages}
     open_stages = [s for s in stages if s["kind"] == "open"]
     pos = {s["id"]: i for i, s in enumerate(open_stages)}
-    deals = rows(c.execute("SELECT * FROM deals WHERE pipeline_id=?", (pipeline_id,)).fetchall())
+    deals = rows(c.execute("SELECT * FROM deals WHERE pipeline_id=? AND tenant_id=?", (pipeline_id, T)).fetchall())
     ids = [d["id"] for d in deals]
 
     # текущая раскладка по этапам
@@ -33,7 +35,7 @@ def analytics(c, pipeline_id: str | None, date_from: str, date_to: str) -> dict:
     reached: dict[str, int] = defaultdict(lambda: -1)
     if ids:
         q = ",".join("?" * len(ids))
-        for e in rows(c.execute(f"SELECT deal_id, data FROM events WHERE kind IN ('created','stage') AND deal_id IN ({q})", ids)):
+        for e in rows(c.execute(f"SELECT deal_id, data FROM events WHERE kind IN ('created','stage') AND tenant_id=? AND deal_id IN ({q})", [T, *ids])):
             st = (e["data"] or {}).get("to_stage")
             if st in pos:
                 reached[e["deal_id"]] = max(reached[e["deal_id"]], pos[st])
@@ -79,7 +81,7 @@ def analytics(c, pipeline_id: str | None, date_from: str, date_to: str) -> dict:
     for d in lost:
         reasons[(d["data"] or {}).get("lost_reason") or "Не указана"] += 1
 
-    users = {u["id"]: u for u in rows(c.execute("SELECT * FROM crm_users").fetchall())}
+    users = {u["id"]: u for u in rows(c.execute("SELECT * FROM crm_users WHERE tenant_id=?", (T,)).fetchall())}
     today = date.today().isoformat()
     mgr: dict[str, dict] = defaultdict(lambda: {"open": 0, "won": 0, "won_sum": 0.0, "tasks_overdue": 0, "tasks_done": 0})
     for d in deals:
@@ -89,7 +91,7 @@ def analytics(c, pipeline_id: str | None, date_from: str, date_to: str) -> dict:
         m = mgr[d["responsible_id"] or ""]
         m["won"] += 1
         m["won_sum"] += d["amount"] or 0
-    for t in rows(c.execute("SELECT * FROM tasks").fetchall()):
+    for t in rows(c.execute("SELECT * FROM tasks WHERE tenant_id=?", (T,)).fetchall()):
         m = mgr[t["responsible_id"] or ""]
         if not t["done"] and t["due_at"] and t["due_at"][:10] < today:
             m["tasks_overdue"] += 1
@@ -111,9 +113,9 @@ def analytics(c, pipeline_id: str | None, date_from: str, date_to: str) -> dict:
                        "won_sum": sum(d["amount"] or 0 for d in deals if skind.get(d["stage_id"]) == "won" and (d["closed_at"] or "")[:7] == key)})
 
     tasks = {
-        "overdue": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND due_at < ?", (today,)).fetchone()["n"],
-        "today": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND substr(due_at,1,10)=?", (today,)).fetchone()["n"],
-        "done": sum(1 for t in rows(c.execute("SELECT done_at FROM tasks WHERE done=1").fetchall()) if _in(t["done_at"], date_from, date_to)),
+        "overdue": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND due_at < ? AND tenant_id=?", (today, T)).fetchone()["n"],
+        "today": c.execute("SELECT COUNT(*) n FROM tasks WHERE done=0 AND substr(due_at,1,10)=? AND tenant_id=?", (today, T)).fetchone()["n"],
+        "done": sum(1 for t in rows(c.execute("SELECT done_at FROM tasks WHERE done=1 AND tenant_id=?", (T,)).fetchall()) if _in(t["done_at"], date_from, date_to)),
     }
     return {"pipeline_id": pipeline_id, "from": date_from, "to": date_to, "summary": summary, "current": current,
             "funnel": funnel, "sources": sources, "lost_reasons": [{"reason": k, "count": v} for k, v in reasons.items()],

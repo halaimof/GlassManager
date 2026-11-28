@@ -3,6 +3,7 @@ import { api, lib, invalidateLib, meta } from './api.js';
 import { h, clear, modal, confirmDlg, promptDlg, field, textInput, numInput, selectInput, toast, emptyState, menuButton, fmt, uid, clone } from './ui.js';
 import { s, segPath } from './draw.js';
 import { templateIcon } from './orders.js';
+import { isAdmin, canCreateIn } from './session.js';
 
 const TABS = [
   ['hardware', 'Фурнитура'], ['profiles', 'Профили'], ['kits', 'Комплекты'], ['construction_templates', 'Шаблоны конструкций'],
@@ -32,8 +33,11 @@ async function collectionTab(body, coll) {
     const tbody = h('tbody');
     for (const it of items) {
       tbody.appendChild(h('tr.clickable', { onclick: () => edit(it) },
-        ...cols.map((c) => h('td' + (c.num ? '.num' : ''), c.get(it))),
-        h('td.actions', { onclick: (e) => e.stopPropagation() }, menuButton('⋯', [
+        ...cols.map((c, i) => h('td' + (c.num ? '.num' : ''), c.get(it), i === cols.length - 1 && it.own && !isAdmin() ? h('span.badge', { style: { marginLeft: '6px' } }, 'своё') : null)),
+        h('td.actions', { onclick: (e) => e.stopPropagation() }, menuButton('⋯', !it.editable ? [
+          { label: coll === 'hardware' ? 'Открыть' : 'Просмотр', onClick: () => edit(it) },
+          ...(canCreateIn(coll) ? [{ label: 'Дублировать в свои', onClick: async () => { await api.post(`/api/lib/${coll}/${it.id}/duplicate`); load(); } }] : []),
+        ] : [
           { label: 'Изменить', onClick: () => edit(it) },
           { label: 'Переименовать', onClick: async () => { const n = await promptDlg('Переименовать', it.name); if (n) { await api.put(`/api/lib/${coll}/${it.id}`, { name: n }); load(); } } },
           { label: 'Дублировать', onClick: async () => { await api.post(`/api/lib/${coll}/${it.id}/duplicate`); load(); } },
@@ -42,7 +46,8 @@ async function collectionTab(body, coll) {
         ], '.sm'))));
     }
     clear(body,
-      h('div.row', { style: { marginBottom: '12px' } }, h('span.muted', hints[coll] || ''), h('button.btn.primary.right', { onclick: () => create() }, '+ Добавить')),
+      h('div.row', { style: { marginBottom: '12px' } }, h('span.muted', hints[coll] || ''),
+        canCreateIn(coll) ? h('button.btn.primary.right', { onclick: () => create() }, '+ Добавить') : h('span.muted.small.right', '🔒 Общая база — только просмотр. Пополняет администратор.')),
       items.length ? h('div.card', h('table.list', h('thead', h('tr', ...cols.map((c) => h('th', c.title)), h('th'))), tbody)) : h('div.card', emptyState('Пока пусто')));
   };
   const create = async () => {
@@ -59,6 +64,11 @@ async function collectionTab(body, coll) {
     if (coll === 'hardware') { location.hash = '#/hardware/' + it.id; return; }
     const L = await ctxLists();
     const form = editors[coll](it, L);
+    if (it.id && !it.editable) {
+      form.el.querySelectorAll('input, select, textarea, button').forEach((el) => { el.disabled = true; });
+      modal(`Просмотр: ${it.name}`, h('div.col', h('div.msg', '🔒 Запись общей базы — изменять может только администратор.'), form.el), { wide: form.wide, actions: [{ label: 'Закрыть' }] });
+      return;
+    }
     modal(it.id ? `Изменить: ${it.name}` : 'Новая запись', form.el, {
       wide: form.wide,
       actions: [{ label: 'Отмена' }, {
@@ -232,15 +242,15 @@ async function dxfTab(body) {
         h('td.actions', { onclick: (e) => e.stopPropagation() }, menuButton('⋯', [
           { label: 'Просмотр', onClick: () => preview(d.id) },
           { label: 'Скачать исходный файл', onClick: () => window.open(`/api/dxf/${d.id}/file`) },
-          { label: 'Переименовать', onClick: async () => { const nm = await promptDlg('Переименовать DXF', d.name); if (nm) { await api.put('/api/dxf/' + d.id, { name: nm }); load(); } } },
+          ...(!isAdmin() ? [] : [{ label: 'Переименовать', onClick: async () => { const nm = await promptDlg('Переименовать DXF', d.name); if (nm) { await api.put('/api/dxf/' + d.id, { name: nm }); load(); } } },
           { label: 'Дублировать', onClick: async () => { await api.post(`/api/dxf/${d.id}/duplicate`); load(); } },
           '-',
-          { label: 'Удалить', onClick: async () => { if (await confirmDlg(`Удалить DXF «${d.name}»? Модели, которые его используют, потеряют геометрию.`)) { await api.del('/api/dxf/' + d.id); load(); } } },
+          { label: 'Удалить', onClick: async () => { if (await confirmDlg(`Удалить DXF «${d.name}»? Модели, которые его используют, потеряют геометрию.`)) { await api.del('/api/dxf/' + d.id); load(); } } }]),
         ], '.sm'))));
     }
     clear(body,
       h('div.row', { style: { marginBottom: '12px' } }, h('span.muted', 'Чертежи обработки фурнитуры. Хранятся отдельно от кода, в папке данных.'),
-        h('label.btn.primary.right', 'Загрузить DXF…', h('input', { type: 'file', accept: '.dxf', style: { display: 'none' }, onchange: async (e) => {
+        !isAdmin() ? h('span.muted.small.right', '🔒 Загружает администратор') : h('label.btn.primary.right', 'Загрузить DXF…', h('input', { type: 'file', accept: '.dxf', style: { display: 'none' }, onchange: async (e) => {
           const fd = new FormData(); fd.append('file', e.target.files[0]);
           await api.post('/api/dxf', fd); toast('DXF загружен', 'ok'); load();
         } }))),

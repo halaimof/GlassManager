@@ -51,6 +51,13 @@ done
 
 if [[ $ok -eq 1 ]]; then
   echo "==> Готово. Версия: $(curl -fsS http://127.0.0.1:$PORT/api/version)"
+  PWFILE="$DATA_DIR/initial_admin_password.txt"
+  if [[ -f "$PWFILE" ]]; then
+    echo
+    echo "==> Вход в GlassCAD теперь по логину и паролю. Первый вход:"
+    sed 's/^/    /' "$PWFILE"
+    echo "    (файл: $PWFILE — удалите его после смены пароля)"
+  fi
 else
   echo "!! Новая версия не запустилась — откат кода. БД не изменена или восстановима из $DATA_DIR/backups"
   systemctl stop glasscad || true

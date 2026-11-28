@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import secrets
 
-from .. import repo
+from .. import auth, repo
 from ..db import session
 from . import service as S
 
@@ -14,11 +14,12 @@ STAGES = [
 ]
 
 
-def seed_crm() -> None:
-    if repo.settings_get().get("crm_seeded"):
+def seed_crm(tid: str) -> None:
+    if repo.tenant_setting("crm_seeded", False, tid):
         return
-    with session() as c:
-        S.insert(c, "crm_users", {"name": "Администратор", "color": "#1f6f8b", "active": 1})
+    with auth.use_tenant(tid), session() as c:
+        u = c.execute("SELECT name FROM users WHERE tenant_id=? ORDER BY created_at LIMIT 1", (tid,)).fetchone()
+        S.insert(c, "crm_users", {"name": (u["name"] if u else "") or "Администратор", "color": "#1f6f8b", "active": 1})
         p = S.insert(c, "pipelines", {"name": "Душевые и стекло", "position": 0})
         ids = {}
         for i, (name, color, kind) in enumerate(STAGES):
@@ -46,4 +47,4 @@ def seed_crm() -> None:
                                         "data": {"actions": actions}})
         S.insert(c, "channels", {"name": "Заявки с сайта", "kind": "form", "active": 1, "token": secrets.token_urlsafe(18),
                                  "data": {"pipeline_id": p["id"], "stage_id": ids["Новая заявка"]}})
-    repo.settings_set({"crm_seeded": True})
+    repo.set_tenant_setting("crm_seeded", True, tid)

@@ -10,6 +10,10 @@ async function request(method, url, body, { silent = false } = {}) {
     if (!silent) toast('Нет связи с сервером', 'error');
     throw e;
   }
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    window.dispatchEvent(new CustomEvent('gc-auth-required'));
+    const err = new Error('Требуется вход'); err.shown = true; throw err;
+  }
   if (!res.ok) {
     let msg = res.statusText;
     try { const j = await res.json(); msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch (_) { /* */ }

@@ -6,7 +6,7 @@ from datetime import date
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
 
-from .. import repo
+from .. import auth, repo
 from ..db import new_id, now_iso, session
 from ..engine import resolve
 from ..export.pdf import build_pdf
@@ -29,8 +29,8 @@ def statuses():
 @router.get("")
 def list_orders(q: str = "", status: str = ""):
     sql = """SELECT o.*, (SELECT COUNT(*) FROM products p WHERE p.order_id=o.id) AS products_count
-             FROM orders o WHERE 1=1"""
-    args: list = []
+             FROM orders o WHERE o.tenant_id=?"""
+    args: list = [auth.tenant_id()]
     if q:
         sql += " AND (o.number LIKE ? OR o.client LIKE ? OR o.phone LIKE ? OR o.comment LIKE ?)"
         args += [f"%{q}%"] * 4
@@ -61,9 +61,9 @@ def create_order(body: dict = Body(default={})):
         "status": body.get("status") or "draft",
     }
     with session() as c:
-        c.execute("INSERT INTO orders(id, number, client, phone, date, comment, status, data, created_at, updated_at) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                  (oid, *[vals[k] for k in ORDER_FIELDS], "{}", ts, ts))
+        c.execute("INSERT INTO orders(id, number, client, phone, date, comment, status, data, created_at, updated_at, tenant_id) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (oid, *[vals[k] for k in ORDER_FIELDS], "{}", ts, ts, auth.tenant_id()))
     return get_order(oid)
 
 
@@ -97,15 +97,15 @@ def update_order(order_id: str, body: dict = Body(...)):
         raise HTTPException(404, "Заказ не найден")
     vals = {k: (body[k] if k in body and body[k] is not None else o[k]) for k in ORDER_FIELDS}
     with session() as c:
-        c.execute("UPDATE orders SET number=?, client=?, phone=?, date=?, comment=?, status=?, updated_at=? WHERE id=?",
-                  (*[vals[k] for k in ORDER_FIELDS], now_iso(), order_id))
+        c.execute("UPDATE orders SET number=?, client=?, phone=?, date=?, comment=?, status=?, updated_at=? WHERE id=? AND tenant_id=?",
+                  (*[vals[k] for k in ORDER_FIELDS], now_iso(), order_id, auth.tenant_id()))
     return get_order(order_id)
 
 
 @router.delete("/{order_id}")
 def delete_order(order_id: str):
     with session() as c:
-        n = c.execute("DELETE FROM orders WHERE id=?", (order_id,)).rowcount
+        n = c.execute("DELETE FROM orders WHERE id=? AND tenant_id=?", (order_id, auth.tenant_id())).rowcount
     if not n:
         raise HTTPException(404, "Заказ не найден")
     return {"ok": True}

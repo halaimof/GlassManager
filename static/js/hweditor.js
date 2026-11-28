@@ -26,8 +26,9 @@ export async function hardwareEditor(root, id) {
   root.appendChild(h('div.hw-editor', left, view));
 
   const side = () => st.d.sides[st.side];
-  const markDirty = () => { st.dirty = true; saveBtn.classList.add('primary'); };
-  const saveBtn = h('button.btn', { onclick: () => save() }, 'Сохранить');
+  const readOnly = !item.editable;
+  const markDirty = () => { if (readOnly) return; st.dirty = true; saveBtn.classList.add('primary'); };
+  const saveBtn = readOnly ? h('span.muted.small', '🔒 Только просмотр') : h('button.btn', { onclick: () => save() }, 'Сохранить');
 
   async function save() {
     document.activeElement && document.activeElement.blur();
@@ -68,7 +69,7 @@ export async function hardwareEditor(root, id) {
     ];
     const tools = [['op', 'Обработка', '#c0392b'], ['aux', 'Вспомогательная', '#7f8a93'], ['ignore', 'Не использовать', '#d0d6db'], ['edge', 'Край стекла', '#1f6fd1'], ['anchor', 'Точка привязки', '#1f6fd1']];
     clear(left,
-      h('div.row', h('a', { href: '#/library/hardware' }, '← Библиотека'), h('div.right.row', h('button.btn.sm', { onclick: () => testPlacement() }, 'Проверить на стекле'), saveBtn)),
+      h('div.row', h('a', { href: '#/library/hardware' }, '← Библиотека'), h('div.right.row', h('button.btn.sm', { 'data-ro': 'ok', onclick: () => testPlacement() }, 'Проверить на стекле'), saveBtn)),
       field('Название / модель', textInput(st.name, (v) => { st.name = v; markDirty(); })),
       h('div.grid2',
         field('Производитель', selectInput(mans.map((x) => [x.id, x.name]), d.manufacturer_id, (v) => { d.manufacturer_id = v; markDirty(); renderLeft(); }, { empty: '—' })),
@@ -84,7 +85,7 @@ export async function hardwareEditor(root, id) {
           d.sides.push({ key, label: `Стекло ${key}`, dxf_id: null, roles: {}, edge_pid: null, glass_side: 'left', anchor: null, holes: [] });
           st.side = d.sides.length - 1; markDirty(); loadDxf().then(renderLeft);
         } }, '+ Сторона')),
-        d.sides.length ? h('div.segmented', d.sides.map((x, i) => h('button' + (i === st.side ? '.on' : ''), { onclick: () => { st.side = i; loadDxf().then(renderLeft); } }, 'Сторона ' + x.key))) : h('span.hint', 'Без сторон модель попадает только в спецификацию.'),
+        d.sides.length ? h('div.segmented', d.sides.map((x, i) => h('button' + (i === st.side ? '.on' : ''), { 'data-ro': 'ok', onclick: () => { st.side = i; loadDxf().then(renderLeft); } }, 'Сторона ' + x.key))) : h('span.hint', 'Без сторон модель попадает только в спецификацию.'),
         realSd ? h('div.col',
           h('div.grid2',
             field('Назначение стороны', textInput(sd.label, (v) => { sd.label = v; markDirty(); }), 'напр. «Глухарь» / «Дверь»'),
@@ -132,6 +133,12 @@ export async function hardwareEditor(root, id) {
           field('Вычет кромки этого стекла', numInput(sd.edge_deduction, (v) => { sd.edge_deduction = v; markDirty(); }, { unit: 'мм', placeholder: 'нет' }),
             'На сколько стекло этой стороны короче на кромке узла (например, стекло 2 у углового коннектора). Пусто — не влияет.')) : null),
       h('div.props-sec', h('div.sec-title', 'Готовность'), h('ol.steps', steps.map(([t, ok]) => h('li' + (ok ? '.done' : ''), (ok ? '✓ ' : '') + t)))));
+    if (readOnly) {
+      left.querySelectorAll('input, select, textarea, button, label.btn').forEach((el) => {
+        if (el.dataset.ro !== 'ok') { el.disabled = true; if (el.tagName === 'LABEL') el.style.display = 'none'; }
+      });
+      left.insertBefore(h('div.msg', 'Модель общей базы фурнитуры — изменять может только администратор. Её можно использовать в своих изделиях.'), left.children[1]);
+    }
   }
 
   // ---------------------------------------------------------------- просмотр DXF
@@ -346,6 +353,7 @@ export async function hardwareEditor(root, id) {
   svg.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.shiftKey) { pan = { x: e.clientX, y: e.clientY, v: { ...st.view } }; e.preventDefault(); return; }
     const sd = side(); if (!sd) return;
+    if (readOnly) { pan = { x: e.clientX, y: e.clientY, v: { ...st.view } }; return; }
     if (st.tool === 'anchor') {
       const sn = findSnap(e);
       if (!sn) { toast('Наведите курсор на объектную привязку (конец, середина, центр…)', 'error', 2000); return; }
