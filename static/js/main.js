@@ -165,7 +165,7 @@ function showLogin(message) {
       err.textContent = ex.message; err.style.display = ''; pass.select();
     } finally { btn.disabled = false; }
   } },
-    h('div.login-brand', h('span.logo-mark'), 'GlassCAD'),
+    h('div.login-brand', h('span.logo-mark'), 'GlassManager'),
     h('p.muted', 'Войдите, чтобы открыть свои заказы и клиентов.'),
     field('Логин', login), field('Пароль', pass), err, btn,
     h('p.muted.small', 'Нет доступа или забыли пароль — обратитесь к администратору.'));

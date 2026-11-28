@@ -135,7 +135,7 @@ def seed() -> None:
     repo.settings_set({"seeded": True})
 
 
-DEFAULT_COMPANY = {"name": "GlassCAD", "tagline": "Душевые кабины и стеклянные конструкции", "phone": "", "email": "", "address": ""}
+DEFAULT_COMPANY = {"name": "GlassManager", "tagline": "Душевые кабины и стеклянные конструкции", "phone": "", "email": "", "address": ""}
 
 
 def seed_tenant(tid: str, company_name: str | None = None) -> None:
@@ -157,3 +157,6 @@ def seed_all_tenants() -> None:
         tenants = [(r["id"], r["name"]) for r in c.execute("SELECT id, name FROM tenants")]
     for tid, name in tenants:
         seed_tenant(tid)
+        comp = repo.tenant_setting("company", None, tid)
+        if isinstance(comp, dict) and comp.get("name") == "GlassCAD":  # переименование продукта
+            repo.set_tenant_setting("company", {**comp, "name": "GlassManager"}, tid)

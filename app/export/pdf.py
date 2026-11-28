@@ -90,8 +90,8 @@ class Doc:
         buf = io.BytesIO()
         c = rl_canvas.Canvas(buf, pagesize=A4)
         c.setTitle(f"Заказ {self.order.get('number') or ''}")
-        c.setAuthor(self.company.get("name") or "GlassCAD")
-        c.setCreator("GlassCAD")
+        c.setAuthor(self.company.get("name") or "GlassManager")
+        c.setCreator("GlassManager · www.web82.ru")
         total = len(self.pages)
         for i, (size, fn) in enumerate(self.pages, 1):
             c.setPageSize(size)
@@ -114,7 +114,10 @@ class Doc:
         contacts = "   ·   ".join(x for x in (self.company.get("phone"), self.company.get("email"),
                                               self.company.get("address")) if x)
         c.drawCentredString(W / 2, 9 * mm, contacts)
-        c.drawRightString(W - 15 * mm, 9 * mm, f"GlassCAD   ·   {fmt_date(self.order.get('date'))}")
+        c.drawRightString(W - 15 * mm, 9 * mm, f"GlassManager   ·   {fmt_date(self.order.get('date'))}")
+        c.setFont(self.F, 6.5)
+        c.drawCentredString(W / 2, 5 * mm, "сайт разработчика www.web82.ru")
+        c.linkURL("https://www.web82.ru", (W / 2 - 25 * mm, 4 * mm, W / 2 + 25 * mm, 7.5 * mm), relative=0)
 
     def header(self, c, size, title: str, subtitle: str = ""):
         W, H = size
@@ -130,7 +133,7 @@ class Doc:
                 pass
         c.setFillColor(ACCENT)
         c.setFont(self.FB, 13)
-        c.drawString(x, top - 5 * mm, self.company.get("name") or "GlassCAD")
+        c.drawString(x, top - 5 * mm, self.company.get("name") or "GlassManager")
         c.setFillColor(MUTED)
         c.setFont(self.F, 7.5)
         c.drawString(x, top - 9.5 * mm, self.company.get("tagline") or "Стеклянные конструкции")

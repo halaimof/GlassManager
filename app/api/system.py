@@ -20,7 +20,7 @@ def _admin():
 
 @router.get("/version")
 def version():
-    out = {"app": "GlassCAD", "version": VERSION}
+    out = {"app": "GlassManager", "version": VERSION}
     if auth.is_admin():
         out.update({"schema": schema_version(), "data_dir": str(DATA_DIR)})
     return out

@@ -42,7 +42,7 @@ async def lifespan(_app: FastAPI):
         poller.stop_event.set()
 
 
-app = FastAPI(title="GlassCAD", version=VERSION, lifespan=lifespan)
+app = FastAPI(title="GlassManager", version=VERSION, lifespan=lifespan)
 app.include_router(accounts.router)
 app.include_router(orders.router)
 app.include_router(products.router)

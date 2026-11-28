@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Установка GlassCAD на Raspberry Pi / Debian / Ubuntu.
+# Установка GlassManager на Raspberry Pi / Debian / Ubuntu.
 #   sudo ./deploy/install.sh
 # Код: /opt/glasscad   Данные (БД, DXF, логотип, бэкапы): /var/lib/glasscad
 set -euo pipefail
@@ -46,7 +46,7 @@ if curl -fsS "http://127.0.0.1:$PORT/api/version" >/dev/null; then
   PWFILE="$DATA_DIR/initial_admin_password.txt"
   if [[ -f "$PWFILE" ]]; then
     echo
-    echo "==> Вход в GlassCAD теперь по логину и паролю. Первый вход:"
+    echo "==> Вход в GlassManager теперь по логину и паролю. Первый вход:"
     sed 's/^/    /' "$PWFILE"
     echo "    (файл: $PWFILE — удалите его после смены пароля)"
   fi

@@ -47,8 +47,8 @@ def _new_doc():
         if name not in doc.layers:
             doc.layers.add(name, color=color)
     doc.layers.get("AXIS").dxf.linetype = "CENTER" if "CENTER" in doc.linetypes else "Continuous"
-    if "GlassCAD" not in doc.styles:
-        doc.styles.add("GlassCAD", font="DejaVuSans.ttf")
+    if "GlassManager" not in doc.styles:
+        doc.styles.add("GlassManager", font="DejaVuSans.ttf")
     return doc
 
 
@@ -106,10 +106,10 @@ def draw_glass(msp, g: dict, dx: float = 0.0, dy: float = 0.0, with_dims: bool =
                 _arrow(msp, op[1], op[2], th, dx, dy)
             elif op[0] == "text":
                 _, (x, y), text, ang, hh, align = op
-                t = msp.add_text(text, height=hh, rotation=ang, dxfattribs={"layer": "DIM", "style": "GlassCAD"})
+                t = msp.add_text(text, height=hh, rotation=ang, dxfattribs={"layer": "DIM", "style": "GlassManager"})
                 t.set_placement((x + dx, y + dy), align=ALIGN[align])
     if label:
-        t = msp.add_text(label, height=th, dxfattribs={"layer": "TEXT", "style": "GlassCAD"})
+        t = msp.add_text(label, height=th, dxfattribs={"layer": "TEXT", "style": "GlassManager"})
         t.set_placement((dx, dy - S * 3.2), align=TextEntityAlignment.BOTTOM_LEFT)
 
 
@@ -155,7 +155,7 @@ def product_dxf(resolved: dict, *, with_dims=True, order_no="") -> bytes:
                     _arrow(msp, op[1], op[2], th, 0, 0)
                 elif op[0] == "text":
                     _, (x, y), text, ang, hh, align = op
-                    t = msp.add_text(text, height=hh, rotation=ang, dxfattribs={"layer": "DIM", "style": "GlassCAD"})
+                    t = msp.add_text(text, height=hh, rotation=ang, dxfattribs={"layer": "DIM", "style": "GlassManager"})
                     t.set_placement((x, y), align=ALIGN[align])
     return _to_bytes(doc)
 

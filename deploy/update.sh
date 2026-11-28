@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Обновление GlassCAD без потери данных.
+# Обновление GlassManager без потери данных.
 #   sudo ./deploy/update.sh                 — из папки, где лежит этот скрипт (новая версия кода)
 #   sudo ./deploy/update.sh glasscad.tar.gz — из архива
 # Порядок: резервная копия БД → остановка → замена кода (старый код сохраняется) →
@@ -20,7 +20,7 @@ if [[ -f "$SRC" ]]; then
   tar -xzf "$SRC" -C "$TMP"
   SRC=$(find "$TMP" -maxdepth 2 -name requirements.txt -printf '%h\n' | head -1)
 fi
-[[ -f "$SRC/app/__init__.py" ]] || { echo "Не найден код GlassCAD в $SRC"; exit 1; }
+[[ -f "$SRC/app/__init__.py" ]] || { echo "Не найден код GlassManager в $SRC"; exit 1; }
 
 NEW_VER=$(grep -oP 'VERSION = "\K[^"]+' "$SRC/app/__init__.py")
 OLD_VER=$(grep -oP 'VERSION = "\K[^"]+' "$APP_DIR/app/__init__.py" 2>/dev/null || echo "-")
@@ -54,7 +54,7 @@ if [[ $ok -eq 1 ]]; then
   PWFILE="$DATA_DIR/initial_admin_password.txt"
   if [[ -f "$PWFILE" ]]; then
     echo
-    echo "==> Вход в GlassCAD теперь по логину и паролю. Первый вход:"
+    echo "==> Вход в GlassManager теперь по логину и паролю. Первый вход:"
     sed 's/^/    /' "$PWFILE"
     echo "    (файл: $PWFILE — удалите его после смены пароля)"
   fi
