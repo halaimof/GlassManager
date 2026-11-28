@@ -86,20 +86,32 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
         glass_item(g, _rect(W - T, a, W, b), "side", a, b)
         side_geo[g["id"]] = (a, b, T)
 
-    # двери: открывание наружу на 90°
+    # двери: открывание наружу / внутрь / в обе стороны (маятник) на 90°
+    def directions(pn):
+        o = pn.get("opening") or "out"
+        return {"out": [-1], "in": [1], "both": [-1, 1]}.get(o, [-1])
+
+    def hinge_side(g):
+        pn = g["panel"]
+        if pn.get("hinge_side") in ("left", "right"):
+            return pn["hinge_side"]
+        he = hinges.get(g["id"])
+        if he:
+            return he
+        return "right" if pn.get("_kind_right") == "glass" else ("left" if pn.get("_kind_left") == "glass" else
+                                                                 ("left" if pn.get("_kind_left") == "wall" else "right"))
+
     for g in front:
         if g["type"] == "door":
             a, b, y0, T = front_geo[g["id"]]
-            he = hinges.get(g["id"])
-            if not he:
-                pn = g["panel"]
-                he = "right" if pn.get("_kind_right") == "glass" else ("left" if pn.get("_kind_left") == "glass" else
-                     ("left" if pn.get("_kind_left") == "wall" else "right"))
+            he = hinge_side(g)
             px = a if he == "left" else b
             w = b - a
             sign = 1 if he == "left" else -1
-            items.append({"kind": "swing", "hinge": [px, y0], "r": w, "from": [px + sign * w, y0], "to": [px, y0 - w],
-                          "id": g["id"]})
+            for d in directions(g["panel"]):
+                hy = y0 if d < 0 else y0 + T  # наружу — от наружной плоскости, внутрь — от внутренней
+                items.append({"kind": "swing", "hinge": [px, hy], "r": w, "from": [px + sign * w, hy], "to": [px, hy + d * w],
+                              "id": g["id"], "dir": "in" if d > 0 else "out"})
         if g["type"] == "sliding_door":
             a, b, y0, T = front_geo[g["id"]]
             # стрелка в сторону открывания: к стационару
@@ -111,10 +123,13 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
     for g in side:
         if g["type"] == "door":
             a, b, T = side_geo[g["id"]]
-            px = a if g["panel"].get("_kind_left") != "wall" else b
+            he = hinge_side(g)
+            px = a if he == "left" else b
             w = b - a
-            items.append({"kind": "swing", "hinge": [W, px], "r": w, "from": [W, px + (w if px == a else -w)],
-                          "to": [W + w, px], "id": g["id"]})
+            for d in directions(g["panel"]):
+                hx = W if d < 0 else W - T  # наружу — вправо (x > W), внутрь — в душевую
+                items.append({"kind": "swing", "hinge": [hx, px], "r": w, "from": [hx, px + (w if px == a else -w)],
+                              "to": [hx - d * w, px], "id": g["id"], "dir": "in" if d > 0 else "out"})
 
     # профили и уплотнители на торцах (сечение в плане)
     for g in glasses:

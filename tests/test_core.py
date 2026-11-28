@@ -188,6 +188,16 @@ def test_magnet_corner_and_plan_view():
     mag["angle"] = 180
     gl = resolve(d2, lib)["glasses"]
     assert gl[1]["x"] - (gl[0]["x"] + gl[0]["w"]) == pytest.approx(20)
+    # открывание двери: внутрь / в обе стороны
+    d3 = tmpl("door_fixed")
+    swings = lambda d: [it for it in resolve(d, Library())["plan"]["items"] if it["kind"] == "swing"]  # noqa: E731
+    assert [x["dir"] for x in swings(d3)] == ["out"] and swings(d3)[0]["to"][1] < 0
+    d3["panels"][0]["opening"] = "in"
+    assert [x["dir"] for x in swings(d3)] == ["in"] and swings(d3)[0]["to"][1] > 0
+    d3["panels"][0]["opening"] = "both"
+    d3["panels"][0]["hinge_side"] = "left"
+    sw = swings(d3)
+    assert sorted(x["dir"] for x in sw) == ["in", "out"] and all(x["hinge"][0] == pytest.approx(0, abs=50) for x in sw)
     sl = resolve(tmpl("sliding"), Library())["plan"]
     assert any(it["kind"] == "arrow" for it in sl["items"])
 
