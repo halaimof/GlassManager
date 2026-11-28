@@ -44,9 +44,19 @@ def _demo_hinge_dxfs(tmpdir: Path) -> tuple[Path, Path]:
     return pa, pb
 
 
+def ensure_builtin_templates() -> None:
+    """Новые встроенные шаблоны появляются и на уже работающих установках (по builtin_key)."""
+    have = {t["data"].get("builtin_key") for t in repo.lib_list("construction_templates")}
+    for t in builtin_templates():
+        if t["builtin_key"] not in have:
+            name = t.pop("name")
+            repo.lib_create("construction_templates", name, t)
+
+
 def seed() -> None:
     s = repo.settings_get()
     if s.get("seeded"):
+        ensure_builtin_templates()
         return
     from .api.library import store_dxf  # локальный импорт: избегаем цикла
 

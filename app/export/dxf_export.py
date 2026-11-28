@@ -20,6 +20,8 @@ LAYERS = {
     "DIM": 3,     # зелёный
     "TEXT": 2,    # жёлтый
     "AUX": 8,     # серый
+    "MATTE": 30,  # оранжевый — матирование / снятие амальгамы (подсветка зеркала), сенсор
+    "LED": 6,     # пурпурный — ось светодиодной ленты (вид сзади, справочно)
 }
 
 
@@ -69,6 +71,15 @@ def draw_glass(msp, g: dict, dx: float = 0.0, dy: float = 0.0, with_dims: bool =
             _seg_to_dxf(msp, s, dx, dy, "CUT")
     for ring in g.get("rings", []):
         msp.add_lwpolyline([(x + dx, y + dy) for x, y in ring], close=True, dxfattribs={"layer": "CUT"})
+    L = g.get("light")
+    if L:
+        for ring in L.get("band") or []:
+            msp.add_lwpolyline([(x + dx, y + dy) for x, y in ring], close=True, dxfattribs={"layer": "MATTE"})
+        if L.get("sensor"):
+            (sx, sy), sr = L["sensor"]["c"], L["sensor"]["r"]
+            msp.add_circle((sx + dx, sy + dy), sr, dxfattribs={"layer": "MATTE"})
+        for pl in L.get("led") or []:
+            msp.add_lwpolyline([(x + dx, y + dy) for x, y in pl], dxfattribs={"layer": "LED"})
     w, h = g["w"], g["h"]
     th = max(12.0, min(40.0, max(w, h) * 0.018))
     S = th * 3.2

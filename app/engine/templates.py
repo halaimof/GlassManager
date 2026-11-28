@@ -24,6 +24,16 @@ def _p(ptype, name, plane="front", width=None, left="auto", right="auto", x_form
     return p
 
 
+def _mirror(w, h, shape, light_edges):
+    p = _p("mirror", "Зеркало", width={"mode": "value", "value": w, "formula": ""}, left="free", right="free", bottom="free")
+    p["height_override"] = h
+    p["shape"] = shape
+    p["light"] = {"enabled": True, "edges": light_edges, "stripe_w": 20, "stripe_off": 30, "led_off": 30,
+                  "sensor": {"enabled": False, "d": 30, "x": {"ref": "center", "value": 0}, "y": {"ref": "bottom", "value": 300}},
+                  "note": ""}
+    return p
+
+
 def builtin_templates() -> list[dict]:
     door_w = {"mode": "value", "value": 600, "formula": ""}
     return [
@@ -51,6 +61,12 @@ def builtin_templates() -> list[dict]:
         {"name": "Одно стекло (walk-in)", "kind": "shower", "builtin_key": "walkin",
          "description": "Неподвижное стекло от стены, свободный край.",
          "panels": [_p("fixed", "Стекло", width={"mode": "value", "value": 900, "formula": ""}, right="free")]},
+        {"name": "Зеркало с подсветкой", "kind": "mirror", "builtin_key": "mirror_light",
+         "description": "Прямоугольное зеркало, подсветка по периметру: матовая полоса с лица, лента сзади.",
+         "panels": [_mirror(800, 1200, {"type": "rect"}, "all")]},
+        {"name": "Зеркало: прямой край + дуга", "kind": "mirror", "builtin_key": "mirror_arc",
+         "description": "Прямой край, дуга R и наибольшая ширина; подсветка по дуге. Выпил под тумбу — «+ Вырез».",
+         "panels": [_mirror(1245, 2500, {"type": "straight_arc", "H": 2500, "R": 1857, "W": 1245, "mirror": False}, [1])]},
         {"name": "Зеркало / произвольное стекло", "kind": "mirror", "builtin_key": "single",
          "description": "Отдельное стекло, размеры вручную.",
          "panels": [_p("mirror", "Зеркало", width={"mode": "value", "value": 800, "formula": ""},

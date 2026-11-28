@@ -97,7 +97,7 @@ def _clean(v: float) -> float:
     return 0.0 if r == 0 else r
 
 
-def build_contour(outline: list[tuple[float, float]], op_segs: list[dict]) -> dict:
+def build_contour(outline: list[tuple[float, float]], op_segs: list[dict], outline_arcs: list[dict] | None = None) -> dict:
     """outline — вершины многоугольника стекла (CCW), op_segs — сегменты обработки
     в локальных координатах стекла. Возвращает контур с bulge, отверстия,
     внутренние контуры, области вырезов и предупреждения."""
@@ -169,7 +169,7 @@ def build_contour(outline: list[tuple[float, float]], op_segs: list[dict]) -> di
         raise ValueError("После вырезов от стекла ничего не осталось")
     result = orient(result, 1.0)
     ext = [(x, y) for x, y in list(result.exterior.coords)[:-1]]
-    contour = _recover_arcs(ext, cut_arcs)
+    contour = _recover_arcs(ext, cut_arcs + list(outline_arcs or []))
     contour = [[_clean(x), _clean(y), round(b, 9)] for x, y, b in contour]
     extra_rings = []
     for ring in result.interiors:
@@ -179,6 +179,8 @@ def build_contour(outline: list[tuple[float, float]], op_segs: list[dict]) -> di
     # линии вдоль кромки, «вспомогательные» хвосты и т.п. площади не имеют и в размеры не попадают.
     cut_boxes = []
     removed = glass.difference(result)
+    # убираем численные «щели» (тоньше долей микрона) вдоль кромок, прилипающие к вырезу
+    removed = removed.buffer(-1e-4, join_style=2).buffer(1e-4, join_style=2)
     parts = list(removed.geoms) if hasattr(removed, "geoms") else [removed]
     for part in parts:
         if part.is_empty or part.area < 1e-3:
@@ -194,7 +196,7 @@ def build_contour(outline: list[tuple[float, float]], op_segs: list[dict]) -> di
         if part.is_empty or part.area < 1e-3:
             continue
         x0, y0, x1, y1 = part.bounds
-        inter = part.intersection(edge_ring)
+        inter = part.buffer(1e-3, join_style=2).intersection(edge_ring)
         lines = []
         for gm in (getattr(inter, "geoms", None) or [inter]):
             if gm.geom_type == "LineString" and gm.length > 0.01:
@@ -206,6 +208,11 @@ def build_contour(outline: list[tuple[float, float]], op_segs: list[dict]) -> di
             continue
         for ln in lines:
             (ax, ay), (bx, by) = ln.coords[0], ln.coords[-1]
+            # поиск шёл с допуском 0,001 мм — возвращаем концы проёма на место
+            L = math.hypot(bx - ax, by - ay)
+            if L > 0.01:
+                ux, uy = (bx - ax) / L * 1e-3, (by - ay) / L * 1e-3
+                ax, ay, bx, by = ax + ux, ay + uy, bx - ux, by - uy
             vertical = abs(by - ay) >= abs(bx - ax)
             if vertical:
                 # кромка вертикальная: глубина — по X, дальняя от кромки точка

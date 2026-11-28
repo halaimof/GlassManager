@@ -131,12 +131,28 @@ def glass_dims(g: dict, dim_side: str = "auto") -> list[dict]:
             continue
         seen.add(key)
         dims.append({"t": "dia", "c": hole["c"], "r": hole["r"], "text": "Ø" + fmt(hole["r"] * 2)})
-    # Непрямоугольная форма — длины сторон
+    # Непрямоугольная форма — длины прямых сторон и радиусы дуг
     if g.get("shape_type") not in (None, "rect"):
-        pts = g["outline"]
-        for i in range(len(pts)):
-            p, q = pts[i], pts[(i + 1) % len(pts)]
+        edges = g.get("shape_edges")
+        if not edges:
+            pts = g["outline"]
+            edges = [{"p1": pts[i], "p2": pts[(i + 1) % len(pts)], "arc": None} for i in range(len(pts))]
+        for e in edges:
+            p, q = e["p1"], e["p2"]
+            if e.get("arc"):
+                a = e["arc"]
+                sw = (a["a1"] - a["a0"]) % 360 or 360
+                mid = math.radians(a["a0"] + sw / 2)
+                mx, my = a["c"][0] + a["r"] * math.cos(mid), a["c"][1] + a["r"] * math.sin(mid)
+                k = min(0.18, 150 / a["r"])  # подпись чуть внутрь стекла от середины дуги
+                dims.append({"t": "note", "p": [mx + (a["c"][0] - mx) * k, my + (a["c"][1] - my) * k],
+                             "text": "R" + fmt(a["r"])})
+                continue
             ln = math.hypot(q[0] - p[0], q[1] - p[1])
+            horiz, vert = abs(q[1] - p[1]) < 0.05, abs(q[0] - p[0]) < 0.05
+            # прямая сторона, совпадающая с габаритом, уже показана общим размером — не дублируем
+            if (horiz and abs(ln - w) < 0.5) or (vert and abs(ln - h) < 0.5):
+                continue
             if ln > 1:
                 dims.append({"t": "aligned", "p1": list(p), "p2": list(q), "text": fmt(ln), "side": "out"})
     return dims

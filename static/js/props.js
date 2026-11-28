@@ -146,6 +146,7 @@ function glassProps(ctx, id) {
         ...['left', 'right', 'top', 'bottom'].flatMap(edgeRow)),
       h('span.hint', 'Вычет — точное значение зазора/посадки на эту кромку (мм). Пусто — по профилю, фурнитуре и правилам зазоров.')),
     shapeSection(p, set),
+    lightSection(p, g, set),
     sec('Стекло',
       h('div.grid2',
         field('Толщина', numInput(p.thickness, (v) => set((x) => { x.thickness = v; }), { placeholder: String(data.settings.thickness), key: 'p.t' })),
@@ -178,9 +179,10 @@ function glassProps(ctx, id) {
 
 function shapeSection(p, set) {
   const shape = p.shape || { type: 'rect' };
-  const body = [segmented([['rect', 'Прямоугольник'], ['quad', 'Четырёхугольник'], ['polygon', 'Многоугольник']], shape.type, (v) => set((x) => {
+  const body = [segmented([['rect', 'Прямоугольник'], ['quad', '4-угольник'], ['straight_arc', 'Край + дуга'], ['polygon', 'Многоугольник']], shape.type, (v) => set((x) => {
     if (v === 'quad') x.shape = { type: 'quad', top: x.width.value || 700, bottom: x.width.value || 700, left: 2000, right: 2000, corner: 'tl', angle: 90 };
-    else if (v === 'polygon') x.shape = { type: 'polygon', points: [[0, 0], [800, 0], [800, 1800], [0, 2000]] };
+    else if (v === 'polygon') x.shape = { type: 'polygon', points: [[0, 0], [800, 0], [800, 1800], [0, 2000]], arcs: [] };
+    else if (v === 'straight_arc') x.shape = { type: 'straight_arc', H: 2500, R: 1857, W: 1245, mirror: false };
     else x.shape = { type: 'rect' };
   }))];
   if (shape.type === 'quad') {
@@ -193,17 +195,69 @@ function shapeSection(p, set) {
       field('Известный угол', selectInput([['tl', 'верхний левый'], ['tr', 'верхний правый'], ['bl', 'нижний левый'], ['br', 'нижний правый']], shape.corner, q('corner'))),
       field('Значение угла', numInput(shape.angle ?? 90, q('angle'), { key: 'q.a', unit: '°' }))),
       h('span.hint', 'Остальные вершины вычисляются. Невозможная геометрия — ошибка над панелью.'));
+  } else if (shape.type === 'straight_arc') {
+    const q = (k) => (v) => set((x) => { x.shape[k] = v; });
+    body.push(h('div.grid3',
+      field('Высота прямого края', numInput(shape.H, q('H'), { key: 'sa.h', unit: 'мм' })),
+      field('Радиус дуги R', numInput(shape.R, q('R'), { key: 'sa.r', unit: 'мм' })),
+      field('Наибольшая ширина', numInput(shape.W, q('W'), { key: 'sa.w', unit: 'мм' }))),
+      checkInput(shape.mirror, (v) => set((x) => { x.shape.mirror = v; }), 'Прямой край справа (зеркально)'),
+      h('span.hint', 'Как на чертеже: прямой край, дуга R и наибольшая ширина. Где дуга выходит на низ — вычисляется (или дуга возвращается на прямой край — полукруглое зеркало).'));
   } else if (shape.type === 'polygon') {
-    const ta = h('textarea', { rows: 5, 'data-key': 'poly' }, (shape.points || []).map((pt) => pt.join('; ')).join('\n'));
+    const arcs = shape.arcs || [];
+    const line = (pt, i) => { const a = arcs[i]; return pt.join('; ') + (a && a.r ? `; R${a.r}${a.dir === 'in' ? '; in' : ''}${a.big ? '; big' : ''}` : ''); };
+    const ta = h('textarea', { rows: 6, 'data-key': 'poly' }, (shape.points || []).map(line).join('\n'));
     ta.addEventListener('change', () => {
-      const pts = ta.value.split('\n').map((ln) => ln.split(/[;\t ]+/).map((v) => parseFloat(v.replace(',', '.')))).filter((pt) => pt.length >= 2 && pt.every(Number.isFinite)).map((pt) => pt.slice(0, 2));
-      set((x) => { x.shape.points = pts; });
+      const pts = [], arcsOut = [];
+      for (const ln of ta.value.split('\n')) {
+        const parts = ln.split(/[;\t]+/).map((v) => v.trim()).filter(Boolean);
+        if (parts.length < 2) continue;
+        const x = parseFloat(parts[0].replace(',', '.')), y = parseFloat(parts[1].replace(',', '.'));
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        pts.push([x, y]);
+        const rTok = parts.find((t, i) => i >= 2 && /^r?\s*\d/i.test(t));
+        const r = rTok ? parseFloat(rTok.replace(/^r/i, '').replace(',', '.')) : null;
+        arcsOut.push(r ? { r, dir: parts.some((t) => /^in$|^внутр|^вогн/i.test(t)) ? 'in' : 'out', big: parts.some((t) => /^big$|^больш/i.test(t)) } : null);
+      }
+      set((xx) => { xx.shape.points = pts; xx.shape.arcs = arcsOut; });
     });
-    body.push(field('Вершины X; Y (мм), по строке на вершину', ta, 'Против часовой стрелки от левого нижнего угла'));
+    body.push(field('Вершины: X; Y [; R радиус дуги к следующей вершине; in — вогнутая; big — больше полукруга]', ta,
+      'По строке на вершину, против часовой стрелки. Пример: 0; 0 ⏎ 1088; 0; R1857 ⏎ 0; 2500 — низ, дуга R1857 вверх к верху, прямой край вниз.'));
   } else {
     body.push(h('span.hint', 'Ширина и высота — из расчёта проёма или вручную.'));
   }
   return sec('Форма', ...body);
+}
+
+function lightSection(p, g, set) {
+  const L = p.light || {};
+  const on = !!L.enabled;
+  const upd = (fn) => set((x) => { x.light = { enabled: false, edges: 'all', stripe_w: 20, stripe_off: 30, led_off: 30, sensor: { enabled: false, d: 30, x: { ref: 'center', value: 0 }, y: { ref: 'bottom', value: 300 } }, ...(x.light || {}) }; fn(x.light); });
+  const names = (g && g.edge_names) || [];
+  const all = L.edges === 'all' || !Array.isArray(L.edges);
+  const sel = Array.isArray(L.edges) ? L.edges : [];
+  const sen = L.sensor || {};
+  const res = (g && g.light) || null;
+  return sec('Подсветка зеркала',
+    checkInput(on, (v) => upd((l) => { l.enabled = v; }), 'Зеркало с подсветкой'),
+    on ? h('div.col',
+      h('label.check', h('input', { type: 'checkbox', checked: all, onchange: (e) => upd((l) => { l.edges = e.target.checked ? 'all' : []; }) }), h('span', 'По периметру')),
+      !all ? h('div.col', names.map((nm, i) => h('label.check', h('input', { type: 'checkbox', checked: sel.includes(i), onchange: (e) => upd((l) => {
+        const cur = Array.isArray(l.edges) ? l.edges.slice() : [];
+        l.edges = e.target.checked ? [...new Set([...cur, i])].sort() : cur.filter((k) => k !== i);
+      }) }), h('span', nm)))) : null,
+      h('div.grid3',
+        field('Матовая полоса', numInput(L.stripe_w ?? 20, (v) => upd((l) => { l.stripe_w = v ?? 0; }), { key: 'l.sw', unit: 'мм' }), '0 — без полосы'),
+        field('Отступ полосы', numInput(L.stripe_off ?? 30, (v) => upd((l) => { l.stripe_off = v ?? 0; }), { key: 'l.so', unit: 'мм' }), 'от края'),
+        field('Отступ ленты', numInput(L.led_off ?? 30, (v) => upd((l) => { l.led_off = v ?? 0; }), { key: 'l.lo', unit: 'мм' }), 'сзади, ось')),
+      checkInput(sen.enabled, (v) => upd((l) => { l.sensor = { ...(l.sensor || {}), enabled: v }; }), 'Сенсорная кнопка'),
+      sen.enabled ? h('div.col',
+        field('Диаметр сенсора', numInput(sen.d ?? 30, (v) => upd((l) => { l.sensor.d = v; }), { key: 'l.sd', unit: 'мм' })),
+        field('Центр по X', refEditor(sen.x || { ref: 'center', value: 0 }, X_REFS, (v) => upd((l) => { l.sensor.x = v; }), [], 'l.sx')),
+        field('Центр по Y', refEditor(sen.y || { ref: 'bottom', value: 300 }, Y_REFS.filter((r) => r[0] !== 'axis'), (v) => upd((l) => { l.sensor.y = v; }), [], 'l.sy'))) : null,
+      field('Примечание (питание, датчик, цвет света)', textInput(L.note, (v) => upd((l) => { l.note = v; }), { placeholder: 'тёплый свет 3000K, вывод провода сверху' })),
+      res ? h('div.readout', h('span', 'Длина ленты'), h('b', `${(res.led_length / 1000).toFixed(2).replace('.', ',')} м`)) : null,
+      h('span.hint', 'В PDF для производства — лист «вид с лица» (полоса, сенсор) и лист «вид сзади» (лента, зеркально). В DXF — слои MATTE и LED.')) : null);
 }
 
 // ------------------------------------------------------------------ обработка

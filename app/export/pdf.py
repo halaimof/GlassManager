@@ -20,6 +20,7 @@ from reportlab.pdfgen import canvas as rl_canvas
 
 from ..config import FONT_DIRS
 from .dimlayout import dims_extent, layout_dims
+from ..geometry.prims import transform_seg
 
 INK = colors.HexColor("#1d2329")
 MUTED = colors.HexColor("#6b7680")
@@ -481,7 +482,7 @@ def glass_sheet(doc: Doc, product: dict, res: dict, g: dict, part_no: str):
         v = View(bbox, box)
         for _ in range(4):
             S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
-            v = View(dims_extent(bbox, g.get("dims", []), S, th, al), box)
+            v = View(dims_extent(bbox, g.get("dims", []) + _light_dims(g), S, th, al), box)
         S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
         _draw_contour(c, v, g["contour"], lw=1.1)
         draw_glass_details(c, v, g, lw=0.7)
@@ -494,7 +495,13 @@ def glass_sheet(doc: Doc, product: dict, res: dict, g: dict, part_no: str):
             if -1 < ly < g["h"] + 1:
                 c.line(*v.p(-S * 0.3, ly), *v.p(g["w"] + S * 0.3, ly))
         c.setDash()
-        draw_dims(c, v, layout_dims(g.get("dims", []), bbox, S, th, al), doc.F, DIM_PT)
+        if g.get("light"):
+            draw_light_front(c, v, g["light"])
+        draw_dims(c, v, layout_dims(g.get("dims", []) + _light_dims(g), bbox, S, th, al), doc.F, DIM_PT)
+        if g.get("light"):
+            c.setFont(doc.F, 7.5)
+            c.setFillColor(INK)
+            c.drawString(15 * mm, 14.6 * mm, _clip(c, light_note(g["light"]), doc.F, 7.5, W - 30 * mm))
         # Штамп
         x0 = W - 15 * mm - tb_w
         c.setStrokeColor(INK)
@@ -530,6 +537,114 @@ def glass_sheet(doc: Doc, product: dict, res: dict, g: dict, part_no: str):
             c.setFont(doc.F, 7.5)
             c.setFillColor(INK)
             c.drawString(15 * mm, 18 * mm, "Отверстия: " + ", ".join(f"{k} — {v_} шт" for k, v_ in sorted(diam.items())))
+
+    doc.add(size, page)
+
+
+# ------------------------------------------------------------------ подсветка зеркала
+BAND_FILL = colors.HexColor("#fbeec2")
+BAND_LINE = colors.HexColor("#b8901c")
+LED_LINE = colors.HexColor("#d35400")
+
+
+def _light_dims(g: dict) -> list:
+    return (g.get("light") or {}).get("dims") or []
+
+
+def light_note(L: dict) -> str:
+    parts = [f"Подсветка: {L['where']}"]
+    if L.get("stripe_w"):
+        parts.append(f"матовая полоса с лица {n(L['stripe_w'])} мм, отступ от края {n(L['stripe_off'])} мм")
+    parts.append(f"лента сзади: отступ {n(L['led_off'])} мм, длина ≈ {L['led_length'] / 1000:.2f} м".replace(".", ","))
+    if L.get("sensor"):
+        parts.append(f"сенсор Ø{n(L['sensor']['r'] * 2)}")
+    if L.get("note"):
+        parts.append(L["note"])
+    return "; ".join(parts)
+
+
+def _ring_path(c, v, rings, mirror_w=None):
+    path = c.beginPath()
+    for ring in rings:
+        for i, (x, y) in enumerate(ring):
+            xx = mirror_w - x if mirror_w is not None else x
+            if i == 0:
+                path.moveTo(*v.p(xx, y))
+            else:
+                path.lineTo(*v.p(xx, y))
+        path.close()
+    return path
+
+
+def draw_light_front(c, v, L, mirror_w=None):
+    if L.get("band"):
+        c.setFillColor(BAND_FILL)
+        c.setStrokeColor(BAND_LINE)
+        c.setLineWidth(0.4)
+        c.drawPath(_ring_path(c, v, L["band"], mirror_w), stroke=1, fill=1, fillMode=1)
+    if L.get("sensor") and mirror_w is None:
+        (sx, sy), r = L["sensor"]["c"], L["sensor"]["r"]
+        c.setStrokeColor(BAND_LINE)
+        c.setDash(2, 1.5)
+        c.setLineWidth(0.6)
+        c.circle(*v.p(sx, sy), max(r * v.s, 1), stroke=1, fill=0)
+        c.setDash()
+
+
+def glass_back_sheet(doc: "Doc", product: dict, res: dict, g: dict, part_no: str):
+    """Вид сзади (зеркально): контур, вырезы, линия светодиодной ленты, зона матирования."""
+    size = landscape(A4)
+    w = g["w"]
+
+    def page(c, sz):
+        W, H = sz
+        y = doc.header(c, sz, f"Деталь {part_no} — вид сзади", f"{product.get('name') or ''} · зеркально, обратная сторона")
+        box = (15 * mm, 24 * mm, W - 30 * mm, y - 28 * mm)
+        bbox = (0, 0, g["w"], g["h"])
+        dims = [{"t": "lin", "dir": "h", "p1": [0, 0], "p2": [w, 0], "side": "bottom", "level": 1, "text": n(w), "overall": True},
+                {"t": "lin", "dir": "v", "p1": [0, 0], "p2": [0, g["h"]], "side": "left", "level": 1, "text": n(g["h"]), "overall": True}]
+        v = View(bbox, box)
+        for _ in range(4):
+            S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
+            v = View(dims_extent(bbox, dims, S, th, al), box)
+        S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
+        mc = [[w - x, yy, -b] for x, yy, b in g["contour"]]
+        _draw_contour(c, v, mc, lw=1.1)
+        mg = dict(g)
+        mg["holes"] = [{"c": [w - h_["c"][0], h_["c"][1]], "r": h_["r"]} for h_ in g.get("holes", [])]
+        mg["inner"] = [[transform_seg(sg, lambda p: (w - p[0], p[1]), True) for sg in ch] for ch in g.get("inner", [])]
+        mg["open"] = []
+        draw_glass_details(c, v, mg, lw=0.7)
+        L = g["light"]
+        draw_light_front(c, v, L, mirror_w=w)
+        c.setStrokeColor(LED_LINE)
+        c.setLineWidth(1.6)
+        c.setDash(5, 2)
+        for pl in L.get("led") or []:
+            pts = [v.p(w - x, yy) for x, yy in pl]
+            for a, b in zip(pts, pts[1:]):
+                c.line(*a, *b)
+        c.setDash()
+        draw_dims(c, v, layout_dims(dims, bbox, S, th, al), doc.F, DIM_PT)
+        # легенда
+        c.setFont(doc.F, 8)
+        yy = 18 * mm
+        c.setStrokeColor(LED_LINE)
+        c.setLineWidth(1.6)
+        c.setDash(5, 2)
+        c.line(15 * mm, yy + 1, 25 * mm, yy + 1)
+        c.setDash()
+        c.setFillColor(INK)
+        c.drawString(27 * mm, yy, f"светодиодная лента: {L['where']}, отступ оси от края {n(L['led_off'])} мм, длина ≈ "
+                     + f"{L['led_length'] / 1000:.2f} м".replace(".", ","))
+        if L.get("band"):
+            c.setFillColor(BAND_FILL)
+            c.setStrokeColor(BAND_LINE)
+            c.rect(150 * mm, yy - 0.5, 8 * mm, 3 * mm, stroke=1, fill=1)
+            c.setFillColor(INK)
+            c.drawString(160 * mm, yy, f"зона полосы с лица ({n(L['stripe_w'])} мм) — снятие амальгамы / матирование")
+        c.setFillColor(MUTED)
+        c.drawString(15 * mm, yy - 4.5 * mm, "Вид сзади зеркальный: левая сторона на этом листе — правая сторона изделия с лица.")
 
     doc.add(size, page)
 
@@ -637,6 +752,8 @@ def build_pdf(order: dict, products: list[dict], resolved: dict[str, dict], comp
             for g in res["glasses"]:
                 part = f"{order.get('number') or '0'}-{pi}-{g['pos']}"
                 glass_sheet(doc, p, res, g, part)
+                if g.get("light"):
+                    glass_back_sheet(doc, p, res, g, part)
             # узлы крупным планом — только у изделий с включённой галочкой
             if ((p.get("data") or {}).get("settings") or {}).get("node_details"):
                 for node in res.get("nodes") or []:

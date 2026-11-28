@@ -105,7 +105,9 @@ async function initMe() {
 
 // ошибки API уже показаны пользователем уведомлением — не дублируем их как «необработанные»
 window.addEventListener('unhandledrejection', (e) => { if (e.reason && e.reason.shown) e.preventDefault(); });
-window.addEventListener('hashchange', () => { route(); refreshTop(); });
+window.addEventListener('hashchange', () => { document.body.classList.remove('nav-open'); route(); refreshTop(); });
+document.getElementById('menu-toggle').addEventListener('click', (e) => { e.stopPropagation(); document.body.classList.toggle('nav-open'); });
+document.addEventListener('click', (e) => { if (!e.target.closest('#main-nav')) document.body.classList.remove('nav-open'); });
 initMe().catch(() => {});
 window.addEventListener('gc-users-changed', () => { initMe().catch(() => {}); });
 refreshTop();

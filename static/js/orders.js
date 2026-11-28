@@ -148,7 +148,7 @@ export async function productWizard(order) {
   const body = h('div.col');
   const render = () => {
     const tlist = tmpls.filter((t) => (t.data.kind || 'shower') === st.kind || st.kind === 'other');
-    const needMeas = st.mode !== 'manual';
+    const needMeas = st.mode !== 'manual' && ['shower', 'railing', 'partition'].includes(st.kind);
     const selTmpl = tmpls.find((t) => t.id === st.template_id);
     const isCorner = selTmpl && (selTmpl.data.panels || []).some((p) => p.plane === 'side');
     clear(body,
@@ -186,13 +186,14 @@ export async function productWizard(order) {
         const kindName = (kinds.find((k) => k.key === st.kind) || {}).name;
         const payload = {
           name: st.name || kindName, kind: st.kind, mode: st.mode,
-          measurement: st.mode === 'manual' ? {} : st.m,
+          measurement: st.mode === 'manual' || !['shower', 'railing', 'partition'].includes(st.kind) ? {} : st.m,
           settings: { top_height: st.top_height || 2000, top_mode: 'fixed' },
           template_id: st.mode === 'manual' ? null : st.template_id,
           kit_id: st.mode === 'quick' ? st.kit_id : null,
         };
-        if (st.mode !== 'manual' && !(st.m.width_top || st.m.width_mid || st.m.width_bottom)) { toast('Введите ширину проёма', 'error'); return false; }
-        if (st.mode !== 'manual' && !(st.m.height_left || st.m.height_right)) { toast('Введите высоту проёма', 'error'); return false; }
+        const needM = st.mode !== 'manual' && ['shower', 'railing', 'partition'].includes(st.kind);
+        if (needM && !(st.m.width_top || st.m.width_mid || st.m.width_bottom)) { toast('Введите ширину проёма', 'error'); return false; }
+        if (needM && !(st.m.height_left || st.m.height_right)) { toast('Введите высоту проёма', 'error'); return false; }
         const r = await api.post(`/api/orders/${order.id}/products`, payload);
         location.hash = '#/product/' + r.product.id;
         return true;

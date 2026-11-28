@@ -168,6 +168,14 @@ export class CadCanvas {
         onmousedown: (e) => { if (e.button === 0 && !e.shiftKey) { e.stopPropagation(); this.onSelect({ type: 'glass', id: g.id }); } } }));
       for (const ho of g.holes) gg.appendChild(s('circle', { class: 'hole', cx: ho.c[0] + dx, cy: -(ho.c[1] + dy), r: ho.r, ...sw, 'stroke-width': 1, 'pointer-events': 'none' }));
       for (const ch of [...g.inner, ...g.open]) for (const sg of ch) gg.appendChild(s('path', { class: 'cutline', d: segPath(sg, dx, dy), ...sw, 'stroke-width': 1, 'pointer-events': 'none' }));
+      if (g.light) {
+        const L = g.light;
+        if (L.band && L.band.length) {
+          const d = L.band.map((ring) => ring.map(([x, y], i) => `${i ? 'L' : 'M'}${x + dx},${-(y + dy)}`).join('') + 'Z').join('');
+          gg.appendChild(s('path', { class: 'band', d, 'fill-rule': 'evenodd', ...sw, 'stroke-width': 0.8, 'pointer-events': 'none' }));
+        }
+        if (L.sensor) gg.appendChild(s('circle', { class: 'sensor', cx: L.sensor.c[0] + dx, cy: -(L.sensor.c[1] + dy), r: L.sensor.r, ...sw, 'stroke-width': 1.2, 'pointer-events': 'none' }));
+      }
       // подписи
       const cx = dx + g.w / 2, cy = -(dy + g.h * 0.55);
       gg.appendChild(s('text', { class: 'glabel', x: cx, y: cy, 'font-size': fs * 1.15, 'text-anchor': 'middle', 'pointer-events': 'none' }, `${g.pos}. ${g.name}`));
@@ -200,7 +208,7 @@ export class CadCanvas {
     // размеры рисуются поверх всех стекол
     if (detail) {
       const { g, dx, dy } = detail;
-      root.appendChild(renderDimOps(layoutDims(g.dims, [0, 0, g.w, g.h], 30 * k, fs, 8 * k), k, dx, dy));
+      root.appendChild(renderDimOps(layoutDims([...g.dims, ...((g.light && g.light.dims) || [])], [0, 0, g.w, g.h], 30 * k, fs, 8 * k), k, dx, dy));
     }
     if (this.showDims === 'overview' || (this.showDims === 'detail' && !(this.sel && this.sel.type === 'glass'))) {
       const ops = layoutDims(r.dims, this.extents(), 30 * k, fs, 8 * k);

@@ -82,6 +82,7 @@ def new_panel(ptype: str = "fixed", name: str | None = None, **kw) -> dict:
         "edge_work": None,
         "qty": 1,
         "note": "",
+        "light": None,
     }
     for k, v in kw.items():
         p[k] = v

@@ -454,3 +454,38 @@ def test_side_with_edge_line_as_processing_and_auto_center():
     assert ys[1] - ys[0] == pytest.approx(65)                      # проём 73.5 − 8.5
     assert (ys[0] + ys[1]) / 2 == pytest.approx(500)               # центр выреза — на оси узла (центр высоты)
     assert not res["warnings"]
+
+
+@pytest.mark.parametrize("H,R,W,bottom", [(2500, 1857, 1245, 1088.24), (2500, 1250, 1245, None)])
+def test_mirror_straight_plus_arc_shapes(H, R, W, bottom):
+    from app.geometry.shapes import straight_plus_arc, polygon_with_arcs
+    sp = straight_plus_arc(H, R, W)
+    pts, arcs, edges = polygon_with_arcs(sp["points"], sp["arcs"])
+    assert max(p[0] for p in pts) == pytest.approx(W, abs=0.01)
+    assert max(p[1] for p in pts) == pytest.approx(H, abs=0.05)
+    assert len(arcs) == 1 and arcs[0]["r"] == pytest.approx(R)
+    if bottom:
+        assert sp["points"][1][0] == pytest.approx(bottom, abs=0.01)
+
+
+def test_mirror_with_light_and_cabinet_cutout():
+    p = {"id": "m", "name": "Зеркало", "type": "mirror", "width": {"mode": "value", "value": 800}, "height_override": 2500,
+         "edges": {k: {"kind": "free"} for k in ("left", "right", "top", "bottom")},
+         "shape": {"type": "straight_arc", "H": 2500, "R": 1857, "W": 1245},
+         "light": {"enabled": True, "edges": [1], "stripe_w": 20, "stripe_off": 30, "led_off": 30,
+                   "sensor": {"enabled": True, "d": 30, "x": {"ref": "left", "value": 250}, "y": {"ref": "bottom", "value": 1300}}}}
+    ops = [{"id": "c", "panel_id": "m", "type": "cutout", "w": 900, "h": 210, "r": 0, "anchor": {"x": "edge", "y": "edge"},
+            "x": {"ref": "left", "value": 0}, "y": {"ref": "bottom", "value": 430}}]
+    res = resolve({"panels": [p], "operations": ops}, Library())
+    g = res["glasses"][0]
+    assert not res["errors"]
+    assert sum(1 for v in g["contour"] if abs(v[2]) > 1e-9) == 1        # дуга R1857 — одна настоящая дуга
+    left = [d["text"] for d in g["dims"] if d["t"] == "lin" and d["side"] == "left" and d["level"] == 1]
+    assert left == ["430", "210", "1860"]                                # как на чертеже
+    L = g["light"]
+    assert L["band"] and L["led"] and 2900 < L["led_length"] < 3100      # лента по дуге ≈ 3 м
+    assert L["sensor"]["c"] == [250, 1300]
+    raw = glass_dxf(g)
+    doc = ezdxf.read(io.StringIO(raw.decode("utf-8")))
+    layers = {e.dxf.layer for e in doc.modelspace()}
+    assert {"MATTE", "LED", "GLASS"} <= layers

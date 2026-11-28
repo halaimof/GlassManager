@@ -9,10 +9,12 @@ from ..geometry.contour import build_contour
 from ..geometry.prims import seg_bbox
 from ..geometry.formula import FormulaError, eval_formula
 from ..geometry.quad import GeometryError, solve_quad
+from ..geometry.shapes import polygon_with_arcs, straight_edges, straight_plus_arc
 from .bom import build_bom
 from .dims import glass_dims, product_dims
 from .hardware import apply_hardware
 from .library import Library, profile_deduction
+from .light import compute_light, edge_names
 from .model import PANEL_TYPES, normalize
 from .operations import resolve_operations
 
@@ -233,7 +235,8 @@ def layout(data: dict, ctx: Ctx, meas: dict) -> tuple[list[dict], list[dict]]:
     return glasses, planes
 
 
-def _shape_outline(g: dict, ctx: Ctx) -> list[tuple[float, float]]:
+def _shape_outline(g: dict, ctx: Ctx):
+    """Контур стекла: (точки, дуги, стороны). Дуги сохраняются настоящими дугами в DXF/PDF."""
     shape = g["panel"].get("shape") or {"type": "rect"}
     t = shape.get("type", "rect")
     if t == "quad":
@@ -242,18 +245,21 @@ def _shape_outline(g: dict, ctx: Ctx) -> list[tuple[float, float]]:
             float(shape.get("bottom") or 0), float(shape.get("left") or 0),
             shape.get("corner", "tl"), float(shape.get("angle") or 90),
         )
-        return pts
-    if t == "polygon":
-        raw = shape.get("points") or []
-        if len(raw) < 3:
+        return pts, [], straight_edges(pts)
+    if t in ("polygon", "straight_arc"):
+        if t == "straight_arc":
+            sp = straight_plus_arc(float(shape.get("H") or 0), float(shape.get("R") or 0), float(shape.get("W") or 0))
+            raw, arcs = sp["points"], sp["arcs"]
+            if shape.get("mirror"):  # прямой край справа
+                raw = [[-p[0], p[1]] for p in raw]
+        else:
+            raw, arcs = shape.get("points") or [], shape.get("arcs") or []
+        if len(raw) < 3 and not any(a and a.get("r") for a in arcs):
             raise GeometryError("Многоугольник должен иметь минимум 3 вершины")
-        minx = min(p[0] for p in raw)
-        miny = min(p[1] for p in raw)
-        pts = [(float(p[0]) - minx, float(p[1]) - miny) for p in raw]
-        area = sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
-        return pts if area > 0 else list(reversed(pts))
+        return polygon_with_arcs(raw, arcs)
     w, h = g["w"], g["h"]
-    return [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+    pts = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+    return pts, [], straight_edges(pts)
 
 
 def resolve(raw_data: dict, lib: Library) -> dict:
@@ -274,10 +280,12 @@ def resolve(raw_data: dict, lib: Library) -> dict:
     for g in glasses:
         p = g["panel"]
         try:
-            outline = _shape_outline(g, ctx)
+            outline, shape_arcs, shape_edges = _shape_outline(g, ctx)
         except GeometryError as e:
             ctx.errors.append(f"{p['name']}: {e}")
             outline = [(0.0, 0.0), (g["w"], 0.0), (g["w"], g["h"]), (0.0, g["h"])]
+            shape_arcs, shape_edges = [], straight_edges(outline)
+        g["shape_arcs"], g["shape_edges"] = shape_arcs, shape_edges
         if (p.get("shape") or {}).get("type", "rect") != "rect":
             top = g["y"] + g["h"]
             g["w"] = max(pt[0] for pt in outline)
@@ -339,7 +347,7 @@ def resolve(raw_data: dict, lib: Library) -> dict:
     # Контуры
     for g in glasses:
         try:
-            res = build_contour(g["outline"], segs_by_glass[g["id"]])
+            res = build_contour(g["outline"], segs_by_glass[g["id"]], outline_arcs=g.get("shape_arcs"))
         except Exception as e:  # noqa: BLE001
             ctx.errors.append(f"{g['name']}: ошибка построения контура — {e}")
             res = {"contour": [[x, y, 0] for x, y in g["outline"]], "holes": [], "inner": [], "open": [],
@@ -362,6 +370,12 @@ def resolve(raw_data: dict, lib: Library) -> dict:
                         and abs(s["c"][0] - hole["c"][0]) < 1e-6 and abs(s["c"][1] - hole["c"][1]) < 1e-6), None)
             hole["src"] = src
         g["dims"] = glass_dims(g, s.get("dim_side", "auto"))
+        g["edge_names"] = edge_names(g)
+        try:
+            g["light"] = compute_light(g, g["panel"].get("light"), axes_y)
+        except Exception as e:  # noqa: BLE001 — подсветка не должна ломать расчёт стекла
+            g["light"] = None
+            ctx.warnings.append(f"{g['name']}: подсветка не построена — {e}")
 
     for i, g in enumerate(glasses, 1):
         g["pos"] = i
