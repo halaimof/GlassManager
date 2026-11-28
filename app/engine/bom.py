@@ -92,7 +92,7 @@ def build_bom(data: dict, glasses: list[dict], lib: Library, by_id: dict[str, di
                 "profile": pr, "glass_t": 0.0,
             })
             row["glass_t"] = max(row["glass_t"], float(g.get("thickness") or 0))
-            L = round(_edge_length(g, edge))
+            L = round((g.get("profile_pieces") or {}).get(edge) or _edge_length(g, edge))
             for _ in range(int(g.get("qty") or 1)):
                 row["pieces"].append({"len": L, "label": f"{g['name']}: {EDGE_RU.get(edge, edge)}", "glass_id": g["id"], "edge": edge})
     for row in prof.values():

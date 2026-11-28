@@ -131,6 +131,49 @@ class Ctx:
         return base - (0.0 if fixed else self.gaps.get("top", 0.0))
 
 
+CORNERS = (("left", 0, "bottom", 0), ("right", 0, "bottom", 1), ("left", 1, "top", 0), ("right", 1, "top", 1))
+
+
+def _profile_layout(p: dict, g: dict, ends: dict, outline, ctx) -> tuple[list[dict], dict]:
+    """Отрезки профиля по кромкам стекла.
+    Угол двух профилей (по умолчанию): горизонтальный (низ/верх) идёт до стены,
+    вертикальный стоит на нём — короче на (ширина горизонтального − от стены до стекла).
+    Режим «вертикальный до пола» в карточке горизонтального профиля — наоборот.
+    Вертикальный профиль без нижнего профиля доходит до пола."""
+    secs, profs = {}, {}
+    for side, e in p["edges"].items():
+        prof = ctx.profile(e)
+        if prof and side in ends:
+            profs[side], secs[side] = prof, profile_section(prof, None)
+    ext = {side: [0.0, 0.0] for side in secs}  # удлинение (+) / укорочение (−) у начала и конца кромки
+    for v, vi, hz, hi in CORNERS:
+        if v in secs and hz in secs:
+            if (profs[hz].get("corner") or "horizontal") == "vertical":
+                ext[v][vi] += secs[hz]["wall_to_glass"]
+                ext[hz][hi] -= secs[v]["B"] - secs[v]["wall_to_glass"]
+            else:
+                ext[hz][hi] += secs[v]["wall_to_glass"]
+                ext[v][vi] -= secs[hz]["B"] - secs[hz]["wall_to_glass"]
+        elif v in secs and hz == "bottom" and p["edges"]["bottom"].get("kind") == "floor":
+            ext[v][vi] += max(0.0, float(g.get("y") or 0))
+    cxm, cym = sum(q[0] for q in outline) / len(outline), sum(q[1] for q in outline) / len(outline)
+    bands, pieces = [], {}
+    for side, sec in secs.items():
+        (ax, ay), (bx, by) = ends[side]
+        L = math.hypot(bx - ax, by - ay) or 1.0
+        ux, uy = (bx - ax) / L, (by - ay) / L
+        nx, ny = uy, -ux
+        if ((ax + bx) / 2 - cxm) * nx + ((ay + by) / 2 - cym) * ny < 0:
+            nx, ny = -nx, -ny
+        ea, eb = ext[side]
+        ax, ay, bx, by = ax - ux * ea, ay - uy * ea, bx + ux * eb, by + uy * eb
+        o1, o2 = sec["wall_to_glass"], sec["wall_to_glass"] - sec["B"]
+        pieces[side] = round(L + ea + eb, 1)
+        bands.append({"side": side, "name": profs[side]["name"], "length": pieces[side], "pts": [
+            [ax + nx * o1, ay + ny * o1], [bx + nx * o1, by + ny * o1], [bx + nx * o2, by + ny * o2], [ax + nx * o2, ay + ny * o2]]})
+    return bands, pieces
+
+
 def _resolve_side_kinds(plist: list[dict]) -> None:
     flow = [p for p in plist if not (p.get("x_formula") or "").strip()]
     for p in plist:
@@ -305,22 +348,8 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         ends = {"left": (bl, tl), "right": (br, tr), "top": (tl, tr), "bottom": (bl, br)}
         g["profile_edges"] = [[list(ends[side][0]), list(ends[side][1])] for side, e in p["edges"].items()
                               if e.get("profile_id") and side in ends]
-        # контур профиля на виде спереди: полоса шириной профиля от стены (торец стекла — «от стены до стекла»)
-        g["profile_bands"] = []
-        cxm, cym = sum(q[0] for q in outline) / len(outline), sum(q[1] for q in outline) / len(outline)
-        for side, e in p["edges"].items():
-            prof = ctx.profile(e)
-            if not prof or side not in ends:
-                continue
-            sec = profile_section(prof, None)
-            (ax, ay), (bx, by) = ends[side]
-            L = math.hypot(bx - ax, by - ay) or 1.0
-            nx, ny = (by - ay) / L, -(bx - ax) / L
-            if ((ax + bx) / 2 - cxm) * nx + ((ay + by) / 2 - cym) * ny < 0:
-                nx, ny = -nx, -ny
-            o1, o2 = sec["wall_to_glass"], sec["wall_to_glass"] - sec["B"]
-            g["profile_bands"].append({"side": side, "name": prof["name"], "pts": [
-                [ax + nx * o1, ay + ny * o1], [bx + nx * o1, by + ny * o1], [bx + nx * o2, by + ny * o2], [ax + nx * o2, ay + ny * o2]]})
+        # профили на кромках: отрезки с учётом углов и контур на виде спереди
+        g["profile_bands"], g["profile_pieces"] = _profile_layout(p, g, ends, outline, ctx)
         g["shape_type"] = (p.get("shape") or {}).get("type", "rect")
         g["name"] = p.get("name") or PANEL_TYPES.get(p["type"], "Стекло")
         g["type"] = p["type"]

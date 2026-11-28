@@ -116,8 +116,16 @@ def test_profile_bars_and_wall_to_glass():
     fixed = res["glasses"][1]
     assert fixed["h"] == pytest.approx(2000 - 8)                 # вычет = от стены до стекла
     row = next(r for r in res["bom"]["hardware"] if r["kind"] == "profile")
-    assert [p["len"] for p in row["pieces"]] == [round(fixed["h"]), round(fixed["w"])]
-    # 1992 + ~580 не влезают в один хлыст 2500 → 2 хлыста, один профиль на двух сторонах
+    # низ идёт до стены (+8), вертикаль стоит на нижнем профиле (−(30−8))
+    assert [p["len"] for p in row["pieces"]] == [round(fixed["h"] + 8 - 30), round(fixed["w"] + 8)]
+    band = {b["side"]: b for b in fixed["profile_bands"]}
+    assert min(pt[1] for pt in band["right"]["pts"]) == pytest.approx(max(pt[1] for pt in band["bottom"]["pts"]))
+    # режим «вертикальный до пола»
+    pr["corner"] = "vertical"
+    row2 = next(r for r in resolve(data, lib)["bom"]["hardware"] if r["kind"] == "profile")
+    assert [p["len"] for p in row2["pieces"]] == [round(fixed["h"] + 8), round(fixed["w"] - 22)]
+    pr["corner"] = "horizontal"
+    # 1970 + 596 не влезают в один хлыст 2500 → 2 хлыста, один профиль на двух сторонах
     assert row["qty"] == 2 and row["unit"] == "хлыст" and row["length"] == 2500
     # общий раскрой по заказу: два таких изделия — отрезки 580 ложатся в остатки
     merged = merge_profiles([res["bom"], res["bom"]], ["1. ", "2. "])
