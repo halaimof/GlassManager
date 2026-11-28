@@ -342,18 +342,28 @@ def _hw_rows(bom, hw=None):
 
 def _section_drawing(c, doc, sec, x0, y0, w, h):
     """Сечение профиля со стеклом в рамке w×h (точки), размеры в мм."""
-    gx = [p[0] for p in sec["glass"]]
-    span_x = max(gx) + 4
+    gx = [p[0] for p in sec["glass"]] + [p[0] for p in sec.get("neighbor") or []]
+    x_min = min(gx + [0.0])
+    span_x = max(gx) + 4 - x_min
     span_y = sec["H"]
     k = min((w - 18 * mm) / span_x, (h - 26 * mm) / span_y)
-    ox, oy = x0 + 12 * mm, y0 + 14 * mm + (h - 26 * mm - span_y * k) / 2
+    ox, oy = x0 + 12 * mm - x_min * k, y0 + 14 * mm + (h - 26 * mm - span_y * k) / 2
     P = lambda x, y: (ox + x * k, oy + y * k)  # noqa: E731
-    # стена
-    c.setFillColor(colors.HexColor("#e3e6e9"))
-    c.setStrokeColor(MUTED)
-    c.setLineWidth(0.4)
-    c.rect(ox - 5 * mm, oy - 3 * mm, 5 * mm, sec["H"] * k + 6 * mm, stroke=0, fill=1)
-    c.line(ox, oy - 3 * mm, ox, oy + sec["H"] * k + 3 * mm)
+    seal = sec.get("seal")
+    if not seal:  # стена
+        c.setFillColor(colors.HexColor("#e3e6e9"))
+        c.setStrokeColor(MUTED)
+        c.setLineWidth(0.4)
+        c.rect(ox - 5 * mm, oy - 3 * mm, 5 * mm, sec["H"] * k + 6 * mm, stroke=0, fill=1)
+        c.line(ox, oy - 3 * mm, ox, oy + sec["H"] * k + 3 * mm)
+    elif sec.get("neighbor"):  # соседнее стекло
+        c.setFillColor(colors.HexColor("#f1f6f8"))
+        c.setStrokeColor(colors.HexColor("#7fa7b6"))
+        c.setLineWidth(0.5)
+        c.setDash(2, 1.5)
+        nb = sec["neighbor"]
+        c.rect(P(*nb[0])[0], P(*nb[0])[1], (nb[1][0] - nb[0][0]) * k, (nb[2][1] - nb[0][1]) * k, stroke=1, fill=1)
+        c.setDash()
     # стекло
     g = sec["glass"]
     c.setFillColor(GLASS_FILL)
@@ -398,12 +408,20 @@ def _section_drawing(c, doc, sec, x0, y0, w, h):
         c.drawCentredString(0, 0, text)
         c.restoreState()
 
-    hdim(0, sec["B"], sec["H"] + 4 * mm / k, n(sec["B"]))
-    vdim(-7 * mm / k, 0, sec["H"], n(sec["H"]), right=False)
+    hdim(0, sec["B"], sec["H"] + (8 if seal else 4) * mm / k, n(sec["B"]))
+    if seal:
+        hdim(0, sec["flap"], sec["H"] + 3 * mm / k, f"лепесток {n(sec['flap'])}")
+        vdim(sec["B"] + 2.5 * mm / k, 0, sec["H"], n(sec["H"]))
+    else:
+        vdim(-7 * mm / k, 0, sec["H"], n(sec["H"]), right=False)
     gy0, gy1 = sec["glass"][0][1], sec["glass"][2][1]
     vdim(max(gx) + 1.5, gy0, gy1, f"стекло {n(sec['glass_t'])}")
-    hdim(0, sec["wall_to_glass"], -4.5 * mm / k, n(sec["wall_to_glass"]))
     c.setFont(doc.F, 7)
+    if seal:
+        c.setFillColor(MUTED)
+        c.drawString(x0 + 2 * mm, y0 + 1.5 * mm, f"уплотнитель · паз {n(sec['slot'])} · стенка {n(sec['wall'])} · лепесток на соседнее стекло")
+        return
+    hdim(0, sec["wall_to_glass"], -4.5 * mm / k, n(sec["wall_to_glass"]))
     c.setFillColor(MUTED)
     c.drawString(x0 + 2 * mm, y0 + 1.5 * mm, f"паз {n(sec['slot'])} · стенка {n(sec['wall'])} · от стены до стекла {n(sec['wall_to_glass'])}")
 

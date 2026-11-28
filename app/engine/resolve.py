@@ -16,7 +16,7 @@ from .bom import build_bom
 from .dims import glass_dims, product_dims
 from .hardware import apply_hardware
 from .library import Library, profile_deduction
-from .profiles import section as profile_section
+from .profiles import seal_section, section as profile_section
 from .light import compute_back, compute_light, edge_names
 from .model import PANEL_TYPES, normalize
 from .operations import resolve_operations
@@ -75,6 +75,13 @@ class Ctx:
     def profile(self, edge: dict):
         return self.lib.get("profiles", edge.get("profile_id"))
 
+    def ded_profile(self, edge: dict):
+        """Профиль, задающий вычет кромки. Уплотнитель вычет не задаёт (кроме явного значения)."""
+        pr = self.profile(edge)
+        if pr and pr.get("kind") == "seal" and pr.get("deduction") in (None, ""):
+            return None
+        return pr
+
     def wall_deduction(self, panel: dict, side: str) -> float:
         e = panel["edges"][side]
         if e.get("override") not in (None, ""):
@@ -83,7 +90,7 @@ class Ctx:
             return self.hw_edge_ded[(panel["id"], side)]
         if (panel["id"], side) in self.hw_joint_gap:
             return self.hw_joint_gap[(panel["id"], side)]
-        prof = self.profile(e)
+        prof = self.ded_profile(e)
         if prof:
             return profile_deduction(prof)
         return self.gaps.get("wall", 0.0)
@@ -111,7 +118,7 @@ class Ctx:
         if e.get("kind") == "floor":
             if panel["type"] in DOOR_TYPES:
                 return self.gaps.get("door_floor", 0.0)
-            prof = self.profile(e)
+            prof = self.ded_profile(e)
             if prof:
                 return profile_deduction(prof)
             if (panel["id"], "bottom") in self.hw_joint_gap:
@@ -125,7 +132,7 @@ class Ctx:
         base = float(self.settings.get("top_height") or 0) if fixed else H
         if e.get("override") not in (None, ""):
             return base - float(e["override"])
-        prof = self.profile(e) if e.get("kind") in ("ceiling", "wall") else None
+        prof = self.ded_profile(e) if e.get("kind") in ("ceiling", "wall") else None
         if prof:
             return base - profile_deduction(prof)
         return base - (0.0 if fixed else self.gaps.get("top", 0.0))
@@ -147,6 +154,8 @@ def _profile_layout(p: dict, g: dict, ends: dict, outline, ctx) -> tuple[list[di
             profs[side], secs[side] = prof, profile_section(prof, None)
     ext = {side: [0.0, 0.0] for side in secs}  # удлинение (+) / укорочение (−) у начала и конца кромки
     for v, vi, hz, hi in CORNERS:
+        if secs.get(v, {}).get("seal") or secs.get(hz, {}).get("seal"):
+            continue
         if v in secs and hz in secs:
             if (profs[hz].get("corner") or "horizontal") == "vertical":
                 ext[v][vi] += secs[hz]["wall_to_glass"]
@@ -167,11 +176,43 @@ def _profile_layout(p: dict, g: dict, ends: dict, outline, ctx) -> tuple[list[di
             nx, ny = -nx, -ny
         ea, eb = ext[side]
         ax, ay, bx, by = ax - ux * ea, ay - uy * ea, bx + ux * eb, by + uy * eb
-        o1, o2 = sec["wall_to_glass"], sec["wall_to_glass"] - sec["B"]
+        o1, o2 = sec["out"], -sec["in"]
         pieces[side] = round(L + ea + eb, 1)
-        bands.append({"side": side, "name": profs[side]["name"], "length": pieces[side], "pts": [
+        bands.append({"side": side, "name": profs[side]["name"], "length": pieces[side], "seal": bool(sec.get("seal")),
+                      "profile_id": profs[side]["id"], "pts": [
             [ax + nx * o1, ay + ny * o1], [bx + nx * o1, by + ny * o1], [bx + nx * o2, by + ny * o2], [ax + nx * o2, ay + ny * o2]]})
     return bands, pieces
+
+
+def _seal_checks(glasses: list[dict], ctx) -> None:
+    """Уплотнитель с лепестком на боковой кромке: зазор до соседнего стекла той же плоскости,
+    нахлёст лепестка на соседнее стекло и предупреждения."""
+    for g in glasses:
+        for b in g.get("profile_bands") or []:
+            if not b.get("seal") or b["side"] not in ("left", "right"):
+                continue
+            pr = ctx.lib.get("profiles", b["profile_id"])
+            if not pr or not pr.get("flap"):
+                continue
+            best = None
+            for o in glasses:
+                if o is g or o.get("plane") != g.get("plane"):
+                    continue
+                gap = (o["x"] - (g["x"] + g["w"])) if b["side"] == "right" else (g["x"] - (o["x"] + o["w"]))
+                if -0.5 <= gap <= 200 and (best is None or gap < best[0]):
+                    best = (gap, o)
+            if not best:
+                b["seal_info"] = {"neighbor": None}
+                continue
+            gap, o = best
+            sec = seal_section(pr, g.get("thickness"), gap)
+            b["seal_info"] = {"neighbor": o["panel"].get("name") if o.get("panel") else o.get("name"), "gap": round(gap, 1),
+                              "overlap": sec["overlap"], "wall": sec["wall"]}
+            name = g["panel"].get("name") if g.get("panel") else g.get("name")
+            if gap < sec["wall"] - 1e-6:
+                ctx.warnings.append(f"{name}: зазор {gap:g} мм меньше стенки уплотнителя «{pr['name']}» ({sec['wall']:g} мм)")
+            elif sec["overlap"] < 3:
+                ctx.warnings.append(f"{name}: лепесток уплотнителя «{pr['name']}» не перекрывает зазор {gap:g} мм")
 
 
 def _resolve_side_kinds(plist: list[dict]) -> None:
@@ -443,6 +484,8 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         except Exception as e:  # noqa: BLE001
             g["back"] = None
             ctx.warnings.append(f"{g['name']}: крепёж не построен — {e}")
+
+    _seal_checks(glasses, ctx)
 
     for i, g in enumerate(glasses, 1):
         g["pos"] = i

@@ -142,6 +142,27 @@ def test_profile_bars_and_wall_to_glass():
     assert any("толще" in w for w in resolve(data, lib)["warnings"])
 
 
+def test_seal_with_flap_on_door_glass_joint():
+    """Уплотнитель 36,5 (паз 8, лепесток 25) на кромке двери к глухарю: вычет не меняет, лепесток перекрывает зазор."""
+    seal = {"kind": "seal", "depth": 36.5, "flap": 25, "height": 11, "slot": 8, "wall": 1.2, "length": 2200}
+    lib = Library({"profiles": {"s": {"id": "s", "name": "Уплотнитель 36,5", "data": seal}}})
+    data = tmpl("door_fixed")
+    base = resolve(data, Library())
+    data["panels"][0]["edges"]["right"]["profile_id"] = "s"
+    res = resolve(data, lib)
+    door = res["glasses"][0]
+    assert door["w"] == pytest.approx(base["glasses"][0]["w"])        # размеры стекол не меняются
+    band = door["profile_bands"][0]
+    info = band["seal_info"]
+    assert info["gap"] == pytest.approx(4) and info["overlap"] == pytest.approx(25 + 1.2 - 4)
+    xs = [pt[0] for pt in band["pts"]]
+    assert max(xs) == pytest.approx(door["w"] + 26.2) and min(xs) == pytest.approx(door["w"] - 10.3)
+    row = next(r for r in res["bom"]["hardware"] if r["kind"] == "profile")
+    assert row["category"] == "Уплотнитель" and row["qty"] == 1 and row["pieces"][0]["len"] == round(door["h"])
+    seal["flap"] = 2
+    assert any("не перекрывает" in w for w in resolve(data, lib)["warnings"])
+
+
 def test_manual_override_wins():
     data = tmpl("door_fixed")
     data["panels"][1]["width_override"] = 555.5

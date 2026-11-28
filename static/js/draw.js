@@ -187,7 +187,26 @@ const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v)
 const fm = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
 
 // Та же модель, что app/engine/profiles.py: section(): X — от стены, Y — поперёк стекла.
+export function sealSection(pr, glassT, gap) {
+  const B = num(pr.depth) || 36.5;
+  const flap = num(pr.flap) || 25;
+  const H = num(pr.height) || 11;
+  const t = num(pr.wall) || 1.2;
+  const slot = Math.min(num(pr.slot) || num(pr.thickness_max) || 8, H - 2 * t);
+  const gt = num(glassT) || slot;
+  const edge = flap + t;
+  const outline = [[0, H - t], [flap, H - t], [flap, 0], [B, 0], [B, t], [edge, t], [edge, H - t], [B, H - t], [B, H], [0, H]];
+  const gy = (H - gt) / 2;
+  const ext = Math.max(10, B * 0.35);
+  const g = num(gap) ?? t + 2;
+  const nb = edge - g;
+  return { seal: true, outline, glass: [[edge, gy], [B + ext, gy], [B + ext, gy + gt], [edge, gy + gt]],
+    neighbor: nb > -ext ? [[-ext, gy], [nb, gy], [nb, gy + gt], [-ext, gy + gt]] : [],
+    B, H, slot, flap, wall: t, glass_t: gt, gap: g, overlap: edge - g, wall_to_glass: t };
+}
+
 export function profileSection(pr, glassT) {
+  if (pr.kind === 'seal') return sealSection(pr, glassT);
   const B = num(pr.depth) || 20;
   const t = num(pr.wall) || 1.5;
   const H = num(pr.height) || ((num(pr.thickness_max) || 10) + 2 * t + 4);
@@ -204,7 +223,8 @@ export function profileSection(pr, glassT) {
 }
 
 // SVG-эскиз сечения с размерами: ширина, высота, паз, от стены до стекла, стекло.
-export function profileSectionSvg(pr, glassT, { height = 170 } = {}) {
+export function profileSectionSvg(pr, glassT, { height = 170, gap = null } = {}) {
+  if (pr.kind === 'seal') return sealSectionSvg(pr, glassT, gap, height);
   const sc = profileSection(pr, glassT);
   const fs = Math.max(sc.H, sc.B) * 0.075;
   const gx1 = sc.glass[1][0];
@@ -236,6 +256,52 @@ export function profileSectionSvg(pr, glassT, { height = 170 } = {}) {
   vd(-6 - fs * 0.6, 0, sc.H, fm(sc.H), true);
   hd(0, sc.wall_to_glass, -fs * 1.0, fm(sc.wall_to_glass), true);
   vd(gx1 + fs * 0.4, sc.glass[0][1], sc.glass[2][1], 'стекло ' + fm(sc.glass_t));
+  svg.appendChild(g);
+  return svg;
+}
+
+function dimTools(g, fs) {
+  const tick = fs * 0.35;
+  const hd = (xa, xb, y, text, below = false) => {
+    g.appendChild(s('line', { x1: xa, y1: -y, x2: xb, y2: -y }));
+    g.appendChild(s('line', { x1: xa, y1: -y - tick, x2: xa, y2: -y + tick }));
+    g.appendChild(s('line', { x1: xb, y1: -y - tick, x2: xb, y2: -y + tick }));
+    g.appendChild(s('text', { x: (xa + xb) / 2, y: below ? -y + fs * 1.15 : -y - fs * 0.3, 'text-anchor': 'middle', stroke: 'none' }, text));
+  };
+  const vd = (x, ya, yb, text, left = false) => {
+    g.appendChild(s('line', { x1: x, y1: -ya, x2: x, y2: -yb }));
+    g.appendChild(s('line', { x1: x - tick, y1: -ya, x2: x + tick, y2: -ya }));
+    g.appendChild(s('line', { x1: x - tick, y1: -yb, x2: x + tick, y2: -yb }));
+    const tx = left ? x - fs * 0.4 : x + fs * 1.05;
+    g.appendChild(s('text', { x: tx, y: -(ya + yb) / 2, 'text-anchor': 'middle', stroke: 'none', transform: `rotate(-90 ${tx} ${-(ya + yb) / 2})` }, text));
+  };
+  return { hd, vd };
+}
+
+// Уплотнитель с лепестком: паз на своём стекле, лепесток через зазор на соседнее.
+function sealSectionSvg(pr, glassT, gap, height) {
+  const sc = sealSection(pr, glassT, gap);
+  const fs = Math.max(sc.H * 1.6, sc.B) * 0.065;
+  const x0 = sc.neighbor.length ? sc.neighbor[0][0] : 0;
+  const x1 = sc.glass[1][0];
+  const pad = fs * 3;
+  const svg = s('svg', { viewBox: [x0 - pad * 0.3, -sc.H - pad * 1.6, x1 - x0 + pad * 1.6, sc.H + pad * 3.4].join(' '), class: 'prof-sec', style: `width:100%;height:${height}px;display:block` });
+  const P = (pts) => 'M' + pts.map(([x, y]) => `${x},${-y}`).join('L') + 'Z';
+  const lw = fs * 0.09;
+  if (sc.neighbor.length) svg.appendChild(s('path', { d: P(sc.neighbor), fill: '#eef4f6', stroke: '#7fa7b6', 'stroke-width': lw * 1.4, 'stroke-dasharray': `${fs * 0.4} ${fs * 0.25}` }));
+  svg.appendChild(s('path', { d: P(sc.glass), fill: '#e8f3f7', stroke: '#1f6f8b', 'stroke-width': lw * 1.4 }));
+  svg.appendChild(s('path', { d: P(sc.outline), fill: '#b9c4cc', stroke: '#24323c', 'stroke-width': lw * 1.4 }));
+  const g = s('g', { stroke: '#2c3e50', 'stroke-width': lw, fill: '#2c3e50', 'font-size': fs, 'font-family': 'inherit' });
+  const { hd, vd } = dimTools(g, fs);
+  hd(0, sc.B, sc.H + fs * 1.9, fm(sc.B));
+  hd(0, sc.flap, sc.H + fs * 0.6, 'лепесток ' + fm(sc.flap));
+  vd(sc.B + fs * 0.6, 0, sc.H, fm(sc.H));
+  vd(x1 + fs * 0.4, sc.glass[0][1], sc.glass[2][1], 'стекло ' + fm(sc.glass_t));
+  if (sc.neighbor.length) {
+    const nb = sc.neighbor[1][0];
+    hd(nb, sc.flap + sc.wall, -fs * 0.9, 'зазор ' + fm(sc.gap), true);
+    if (nb > 0) hd(0, nb, -fs * 2.6, 'нахлёст ' + fm(nb), true);
+  }
   svg.appendChild(g);
   return svg;
 }

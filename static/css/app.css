@@ -392,3 +392,4 @@ body.logged-out #main-nav, body.logged-out .topbar-right, body.logged-out #menu-
 .prof-card .bar span.mine { background: #9fd0e2; font-weight: 600; }
 svg.cad-svg .prof-band { fill: #8a96a0; fill-opacity: .35; stroke: #5d6d7e; }
 .prof-card { grid-template-columns: 1fr; }
+svg.cad-svg .prof-band.seal { fill: #6c5ce7; fill-opacity: .22; stroke: #6c5ce7; }

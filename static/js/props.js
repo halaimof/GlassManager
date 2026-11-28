@@ -108,11 +108,18 @@ function profileCards(p, g, res, lists) {
     const bad = thick && ((d.slot && thick > d.slot) || (d.thickness_max && thick > d.thickness_max) || (d.thickness_min && thick < d.thickness_min));
     const bars = row && row.plan ? h('div.bars', row.plan.bars.map((b, i) => h('div.bar', { title: `Хлыст №${i + 1}` + (b.joined ? ' (стык)' : `, остаток ${fmt(b.rest)} мм`) },
       b.cuts.map((c) => h('span' + (c.part ? '.part' : '') + (c.glass_id === p.id ? '.mine' : ''), { style: { width: (100 * c.len / row.bar) + '%' }, title: `${fmt(c.len)} — ${c.label}` }, fmt(c.len)))))) : null;
+    const sealBands = g ? (g.profile_bands || []).filter((b) => b.profile_id === pid && b.seal_info) : [];
+    const si = sealBands.find((b) => b.seal_info.neighbor) || null;
     return h('div.prof-card',
-      profileSectionSvg(d, thick, { height: 130 }),
+      profileSectionSvg(d, thick, { height: 130, gap: si ? si.seal_info.gap : null }),
+      d.kind === 'seal' ? h('div.small', si ? [`К стеклу «${si.seal_info.neighbor}»: зазор ${fmt(si.seal_info.gap)} мм, нахлёст лепестка ${fmt(si.seal_info.overlap)} мм`,
+        si.seal_info.gap < si.seal_info.wall ? h('div', { style: { color: '#c0392b' } }, 'Зазор меньше стенки уплотнителя') : null,
+        si.seal_info.overlap < 3 ? h('div', { style: { color: '#c0392b' } }, 'Лепесток не перекрывает зазор') : null]
+        : (sealBands.length ? 'Соседнего стекла рядом нет — лепесток ни на что не ложится' : '')) : null,
       h('div.col', { style: { gap: '2px' } },
         h('b', pr.name),
-        h('span.small', `${fmt(d.depth)}×${fmt(d.height)} · паз ${fmt(d.slot || d.thickness_max)} · от стены до стекла ${d.wall_to_glass != null ? fmt(d.wall_to_glass) : '—'} · вычет ${fmt(pr.deduction)} мм`),
+        d.kind === 'seal' ? h('span.small', `уплотнитель ${fmt(d.depth)}×${fmt(d.height)} · паз ${fmt(d.slot)} · лепесток ${fmt(d.flap)} · размеры стекол не меняет`)
+          : h('span.small', `${fmt(d.depth)}×${fmt(d.height)} · паз ${fmt(d.slot || d.thickness_max)} · от стены до стекла ${d.wall_to_glass != null ? fmt(d.wall_to_glass) : '—'} · вычет ${fmt(pr.deduction)} мм`),
         bad ? h('span.small', { style: { color: '#c0392b' } }, `Стекло ${fmt(thick)} мм не подходит в паз этого профиля`) : null,
         h('span.small', 'Это стекло: ' + (mine.map((x) => `${x.label.split(': ').pop()} ${fmt(x.len)}`).join(', ') || '—')),
         row ? h('span.small.muted', row.plan ? `Всё изделие: ${row.pieces.length} отр. → ${row.qty} хл. по ${fmt(row.bar)} мм (отход ${fmt(row.plan.waste)} мм)`
@@ -131,7 +138,7 @@ function glassProps(ctx, id) {
   const wm = p.width.mode;
   const others = data.panels.filter((x) => x.id !== id);
   const ops = data.operations.filter((o) => o.panel_id === id);
-  const profOpts = lists.profiles.map((pr) => [pr.id, `${pr.name} (−${fmt(pr.deduction)})`]);
+  const profOpts = lists.profiles.map((pr) => [pr.id, (pr.data || {}).kind === 'seal' ? `${pr.name} (уплотнитель)` : `${pr.name} (−${fmt(pr.deduction)})`]);
   const edgeRow = (side) => {
     const e = p.edges[side];
     const kinds = side === 'top' ? TOP_KINDS : side === 'bottom' ? BOTTOM_KINDS : SIDE_KINDS;
@@ -169,7 +176,7 @@ function glassProps(ctx, id) {
       field('Выровнять по верху с…', selectInput(others.map((o) => [o.id, o.name]), p.align_top_with, (v) => set((x) => { x.align_top_with = v; }), { empty: '— общий/свой верх —' })),
       field('Низ стекла от пола (вручную)', numInput(p.y_override, (v) => set((x) => { x.y_override = v; }), { key: 'p.yo', placeholder: 'авто', unit: 'мм' }))),
     sec('Кромки: тип, профиль, вычет',
-      h('div.edge-table', h('span.eh', ''), h('span.eh', 'Примыкание'), h('span.eh', 'Профиль'), h('span.eh', 'Вычет'),
+      h('div.edge-table', h('span.eh', ''), h('span.eh', 'Примыкание'), h('span.eh', 'Профиль / уплотн.'), h('span.eh', 'Вычет'),
         ...['left', 'right', 'top', 'bottom'].flatMap(edgeRow)),
       h('span.hint', 'Вычет — точное значение зазора/посадки на эту кромку (мм). Пусто — по профилю, фурнитуре и правилам зазоров.'),
       ...profileCards(p, g, res, lists)),

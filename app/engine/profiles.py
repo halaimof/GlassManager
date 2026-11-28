@@ -69,9 +69,38 @@ def describe_plan(plan: dict, bar: float) -> str:
     return "; ".join(parts)
 
 
+def is_seal(pr: dict | None) -> bool:
+    return bool(pr) and pr.get("kind") == "seal"
+
+
+def seal_section(pr: dict, glass_t: float | None = None, gap: float | None = None) -> dict:
+    """Уплотнитель с лепестком (торец): П-паз надевается на кромку стекла, лепесток
+    перекрывает зазор и ложится на соседнее стекло. X: 0 — кончик лепестка."""
+    B = float(pr.get("depth") or 36.5)        # общая ширина
+    flap = float(pr.get("flap") or 25)        # лепесток до спинки паза
+    H = float(pr.get("height") or 11)
+    t = float(pr.get("wall") or 1.2)
+    slot = float(pr.get("slot") or pr.get("thickness_max") or 8)
+    slot = min(slot, H - 2 * t)
+    gt = float(glass_t or slot)
+    edge = flap + t                            # торец стекла
+    outline = [(0, H - t), (flap, H - t), (flap, 0), (B, 0), (B, t), (edge, t), (edge, H - t), (B, H - t), (B, H), (0, H)]
+    gy = (H - gt) / 2
+    ext = max(10.0, B * 0.35)
+    glass = [(edge, gy), (B + ext, gy), (B + ext, gy + gt), (edge, gy + gt)]
+    g = float(gap) if gap not in (None, "") else t + 2
+    nb_edge = edge - g
+    neighbor = [(-ext, gy), (nb_edge, gy), (nb_edge, gy + gt), (-ext, gy + gt)] if nb_edge > -ext else []
+    return {"seal": True, "outline": outline, "glass": glass, "neighbor": neighbor, "B": B, "H": H, "slot": slot,
+            "flap": flap, "wall": t, "glass_t": gt, "gap": g, "overlap": round(edge - g, 1),
+            "out": edge, "in": B - edge, "wall_to_glass": t, "back": t}
+
+
 def section(pr: dict, glass_t: float | None = None) -> dict:
     """Параметрическое сечение П-профиля (мм), X — от стены, Y — поперёк стекла.
     Возвращает контур профиля, прямоугольник стекла и размеры."""
+    if is_seal(pr):
+        return seal_section(pr, glass_t)
     B = float(pr.get("depth") or 20)                       # ширина от стены
     H = float(pr.get("height") or (float(pr.get("thickness_max") or 10) + 2 * float(pr.get("wall") or 1.5) + 4))
     t = float(pr.get("wall") or 1.5)
@@ -90,4 +119,4 @@ def section(pr: dict, glass_t: float | None = None) -> dict:
     gy = (H - gt) / 2
     glass = [(w2g, gy), (B + max(12.0, B * 0.5), gy), (B + max(12.0, B * 0.5), gy + gt), (w2g, gy + gt)]
     return {"outline": outer, "glass": glass, "B": B, "H": H, "slot": slot, "wall_to_glass": w2g,
-            "glass_t": gt, "wall": t, "back": back}
+            "glass_t": gt, "wall": t, "back": back, "out": w2g, "in": B - w2g}
