@@ -302,7 +302,8 @@ def layout(data: dict, ctx: Ctx, meas: dict) -> tuple[list[dict], list[dict]]:
         for i, p in enumerate(flow):
             xs[p["id"]] = x
             x += widths[p["id"]] + (gaps[i] if i < len(gaps) else 0)
-        if flow and L and abs(x - (L - dr)) > 0.05 and not auto_flow and last in flow:
+        # сверяем только если последнее стекло должно доходить до стены (у walk-in и зеркал край свободный)
+        if flow and L and abs(x - (L - dr)) > 0.05 and not auto_flow and last in flow and last.get("_kind_right") == "wall":
             ctx.warnings.append(
                 f"Сумма ширин стекол не совпадает с проёмом ({key}): расхождение {x - (L - dr):+.1f} мм"
             )

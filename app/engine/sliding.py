@@ -74,6 +74,8 @@ def prepare(data: dict) -> dict | None:
     door["width"] = {"mode": "formula", "value": None, "formula": f"A - ({fw}) + {_f(P['overlap'])}"}
     door_right = data["panels"].index(fixed) < data["panels"].index(door)
     door["x_formula"] = "L - dr - w" if door_right else "dl"
+    # неподвижное — у своей стены: слева по порядку, справа — от правой стены
+    fixed["x_formula"] = "" if door_right else "L - dr - w"
     fixed["edges"]["right" if door_right else "left"]["kind"] = "free"
     fixed["edges"]["left" if door_right else "right"]["kind"] = "wall"
     door["edges"]["left" if door_right else "right"]["kind"] = "free"

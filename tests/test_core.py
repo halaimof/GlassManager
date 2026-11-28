@@ -259,6 +259,18 @@ def test_sliding_system():
     data["sliding"]["door_bottom"] = 10
     data["settings"]["thickness"] = 16
     assert any("не входит в паз" in w for w in resolve(data, Library())["warnings"])
+    # дверь слева, неподвижное справа (стекла в другом порядке) — без наложения и ложного предупреждения
+    d6 = tmpl("sliding")
+    d6["measurement"] = {"width_top": 1200, "height_left": 2100}
+    d6["panels"].reverse()
+    r6 = resolve(d6, Library())
+    dr6, fx6 = r6["glasses"]
+    assert dr6["x"] == pytest.approx(0) and fx6["x"] + fx6["w"] == pytest.approx(1200)
+    assert fx6["x"] - (dr6["x"] + dr6["w"]) == pytest.approx(-50)
+    assert not any("Сумма ширин" in w for w in r6["warnings"])
+    # walk-in и зеркала: свободный край — проём не обязан заполняться
+    for key in ("walkin", "single"):
+        assert not any("Сумма ширин" in w for w in resolve(tmpl(key), Library())["warnings"])
     data["sliding"]["enabled"] = False
     assert not resolve(data, Library())["sliding"]
 
