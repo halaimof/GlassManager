@@ -39,6 +39,8 @@ def profile_deduction(profile: dict | None) -> float:
         return float(profile["deduction"])
     if profile.get("kind") == "seal":  # уплотнитель зазоры не меняет
         return 0.0
+    if profile.get("kind") == "magnet":  # магнитный: от торца стекла до стыка/стены
+        return float(profile.get("to_axis") or 10)
     if profile.get("wall_to_glass") not in (None, ""):
         return float(profile["wall_to_glass"]) + float(profile.get("mounting_gap") or 0)
     depth = float(profile.get("depth") or 0)

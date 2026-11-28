@@ -205,8 +205,25 @@ export function sealSection(pr, glassT, gap) {
     B, H, slot, flap, wall: t, glass_t: gt, gap: g, overlap: edge - g, wall_to_glass: t };
 }
 
+export function magnetSection(pr, glassT) {
+  const e = num(pr.to_axis) || 10;
+  const seat = num(pr.seat) || 10;
+  const H = num(pr.height) || 10;
+  const t = num(pr.wall) || 1.2;
+  const slot = Math.min(num(pr.slot) || num(pr.thickness_max) || 8, H - 2 * t);
+  const gt = num(glassT) || slot;
+  const sh = (H - slot) / 2;
+  const outline = [[0, 0], [e + seat, 0], [e + seat, sh], [e, sh], [e, H - sh], [e + seat, H - sh], [e + seat, H], [0, H]];
+  const gy = (H - gt) / 2;
+  const ext = Math.max(10, (e + seat) * 0.6);
+  const mw = Math.min(e - t, t + Math.max(3, e * 0.45));
+  return { magnet: true, angle: num(pr.angle) || 90, outline, glass: [[e, gy], [e + seat + ext, gy], [e + seat + ext, gy + gt], [e, gy + gt]],
+    magnet_pts: [[t, t], [mw, t], [mw, H - t], [t, H - t]], B: e + seat, H, slot, wall: t, glass_t: gt, to_axis: e, seat, wall_to_glass: e };
+}
+
 export function profileSection(pr, glassT) {
   if (pr.kind === 'seal') return sealSection(pr, glassT);
+  if (pr.kind === 'magnet') return magnetSection(pr, glassT);
   const B = num(pr.depth) || 20;
   const t = num(pr.wall) || 1.5;
   const H = num(pr.height) || ((num(pr.thickness_max) || 10) + 2 * t + 4);
@@ -225,6 +242,7 @@ export function profileSection(pr, glassT) {
 // SVG-эскиз сечения с размерами: ширина, высота, паз, от стены до стекла, стекло.
 export function profileSectionSvg(pr, glassT, { height = 170, gap = null } = {}) {
   if (pr.kind === 'seal') return sealSectionSvg(pr, glassT, gap, height);
+  if (pr.kind === 'magnet') return magnetSectionSvg(pr, glassT, height);
   const sc = profileSection(pr, glassT);
   const fs = Math.max(sc.H, sc.B) * 0.075;
   const gx1 = sc.glass[1][0];
@@ -302,6 +320,38 @@ function sealSectionSvg(pr, glassT, gap, height) {
     hd(nb, sc.flap + sc.wall, -fs * 0.9, 'зазор ' + fm(sc.gap), true);
     if (nb > 0) hd(0, nb, -fs * 2.6, 'нахлёст ' + fm(nb), true);
   }
+  svg.appendChild(g);
+  return svg;
+}
+
+// Магнитный уплотнитель: своя половина + ответная (пунктиром), повернутая на угол пары.
+function magnetSectionSvg(pr, glassT, height) {
+  const sc = magnetSection(pr, glassT);
+  const ang = sc.angle;
+  const fs = (sc.B + sc.H) * 0.06;
+  const P = (pts) => 'M' + pts.map(([x, y]) => `${x},${-y}`).join('L') + 'Z';
+  const lw = fs * 0.09;
+  // ось своего стекла — y = H/2; ответная половина зеркальна относительно линии стыка (x = 0) и повернута
+  const cy = sc.H / 2;
+  const span = ang >= 179 ? [-sc.glass[1][0], sc.glass[1][0]] : [-sc.H, sc.glass[1][0]];
+  const top = ang >= 179 ? sc.H : sc.H / 2 + sc.glass[1][0];
+  const svg = s('svg', { viewBox: [span[0] - fs * 2, -top - fs * 2.5, span[1] - span[0] + fs * 4.5, top + fs * 5].join(' '), class: 'prof-sec', style: `width:100%;height:${height}px;display:block` });
+  const half = (g, dashed) => {
+    g.appendChild(s('path', { d: P(sc.glass), fill: dashed ? '#eef4f6' : '#e8f3f7', stroke: '#1f6f8b', 'stroke-width': lw * 1.4, 'stroke-dasharray': dashed ? `${fs * 0.4} ${fs * 0.25}` : null }));
+    g.appendChild(s('path', { d: P(sc.outline), fill: '#b9c4cc', stroke: '#24323c', 'stroke-width': lw * 1.4, 'stroke-dasharray': dashed ? `${fs * 0.4} ${fs * 0.25}` : null }));
+    g.appendChild(s('path', { d: P(sc.magnet_pts), fill: '#2d3436', stroke: 'none' }));
+  };
+  half(svg, false);
+  // ответная: отражение x → −x, затем поворот вокруг точки стыка (0, H/2) на (180° − угол)
+  const rot = ang >= 179 ? 0 : 180 - ang;
+  const other = s('g', { transform: `rotate(${rot} 0 ${-cy}) scale(-1 1)` });
+  half(other, true);
+  svg.appendChild(other);
+  const g = s('g', { stroke: '#2c3e50', 'stroke-width': lw, fill: '#2c3e50', 'font-size': fs, 'font-family': 'inherit' });
+  const { hd, vd } = dimTools(g, fs);
+  hd(0, sc.to_axis, -fs * 1.1, fm(sc.to_axis), true);
+  vd(sc.glass[1][0] + fs * 0.4, sc.glass[0][1], sc.glass[2][1], 'стекло ' + fm(sc.glass_t));
+  g.appendChild(s('text', { x: sc.B, y: -sc.H - fs * 0.6, 'text-anchor': 'middle', stroke: 'none' }, `${fm(ang)}°`));
   svg.appendChild(g);
   return svg;
 }

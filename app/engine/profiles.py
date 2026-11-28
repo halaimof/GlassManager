@@ -96,11 +96,37 @@ def seal_section(pr: dict, glass_t: float | None = None, gap: float | None = Non
             "out": edge, "in": B - edge, "wall_to_glass": t, "back": t}
 
 
+def is_magnet(pr: dict | None) -> bool:
+    return bool(pr) and pr.get("kind") == "magnet"
+
+
+def magnet_section(pr: dict, glass_t: float | None = None) -> dict:
+    """Магнитный уплотнитель (одна половина пары). X: 0 — линия стыка магнитов
+    (для 90° — ось соседнего стекла), торец стекла на расстоянии to_axis."""
+    e = float(pr.get("to_axis") or 10)          # от торца стекла до стыка/оси соседнего стекла
+    seat = float(pr.get("seat") or 10)          # длина паза на стекле
+    H = float(pr.get("height") or 10)
+    t = float(pr.get("wall") or 1.2)
+    slot = min(float(pr.get("slot") or pr.get("thickness_max") or 8), H - 2 * t)
+    gt = float(glass_t or slot)
+    sh = (H - slot) / 2
+    outline = [(0, 0), (e + seat, 0), (e + seat, sh), (e, sh), (e, H - sh), (e + seat, H - sh), (e + seat, H), (0, H)]
+    gy = (H - gt) / 2
+    ext = max(10.0, (e + seat) * 0.6)
+    glass = [(e, gy), (e + seat + ext, gy), (e + seat + ext, gy + gt), (e, gy + gt)]
+    mag = [(t, t), (min(e - t, t + max(3.0, e * 0.45)), t), (min(e - t, t + max(3.0, e * 0.45)), H - t), (t, H - t)]
+    return {"magnet": True, "angle": float(pr.get("angle") or 90), "outline": outline, "glass": glass, "magnet_pts": mag,
+            "B": e + seat, "H": H, "slot": slot, "wall": t, "glass_t": gt, "to_axis": e, "seat": seat,
+            "out": e, "in": seat, "wall_to_glass": e, "back": t}
+
+
 def section(pr: dict, glass_t: float | None = None) -> dict:
     """Параметрическое сечение П-профиля (мм), X — от стены, Y — поперёк стекла.
     Возвращает контур профиля, прямоугольник стекла и размеры."""
     if is_seal(pr):
         return seal_section(pr, glass_t)
+    if is_magnet(pr):
+        return magnet_section(pr, glass_t)
     B = float(pr.get("depth") or 20)                       # ширина от стены
     H = float(pr.get("height") or (float(pr.get("thickness_max") or 10) + 2 * float(pr.get("wall") or 1.5) + 4))
     t = float(pr.get("wall") or 1.5)

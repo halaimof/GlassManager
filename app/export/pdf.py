@@ -350,7 +350,8 @@ def _section_drawing(c, doc, sec, x0, y0, w, h):
     ox, oy = x0 + 12 * mm - x_min * k, y0 + 14 * mm + (h - 26 * mm - span_y * k) / 2
     P = lambda x, y: (ox + x * k, oy + y * k)  # noqa: E731
     seal = sec.get("seal")
-    if not seal:  # стена
+    magnet = sec.get("magnet")
+    if not seal and not magnet:  # стена
         c.setFillColor(colors.HexColor("#e3e6e9"))
         c.setStrokeColor(MUTED)
         c.setLineWidth(0.4)
@@ -417,6 +418,19 @@ def _section_drawing(c, doc, sec, x0, y0, w, h):
     gy0, gy1 = sec["glass"][0][1], sec["glass"][2][1]
     vdim(max(gx) + 1.5, gy0, gy1, f"стекло {n(sec['glass_t'])}")
     c.setFont(doc.F, 7)
+    if magnet:
+        c.setFillColor(colors.HexColor("#2d3436"))
+        mp = c.beginPath()
+        mp.moveTo(*P(*sec["magnet_pts"][0]))
+        for pt in sec["magnet_pts"][1:]:
+            mp.lineTo(*P(*pt))
+        mp.close()
+        c.drawPath(mp, stroke=0, fill=1)
+        c.setFillColor(DIMC)
+        hdim(0, sec["to_axis"], -4.5 * mm / k, n(sec["to_axis"]))
+        c.setFillColor(MUTED)
+        c.drawString(x0 + 2 * mm, y0 + 1.5 * mm, f"магнитный {n(sec['angle'])}° · до оси/стыка {n(sec['to_axis'])} · паз {n(sec['slot'])}")
+        return
     if seal:
         c.setFillColor(MUTED)
         c.drawString(x0 + 2 * mm, y0 + 1.5 * mm, f"уплотнитель · паз {n(sec['slot'])} · стенка {n(sec['wall'])} · лепесток на соседнее стекло")
@@ -631,6 +645,78 @@ def _draw_product(c, doc: Doc, res: dict, box):
         c.setFont(doc.FB, 9)
         c.drawCentredString(cx, cy, g["name"])
     draw_dims(c, v, layout_dims(res.get("dims", []), bbox, S, th, al), doc.F, DIM_PT)
+
+
+PLAN_FILL = {"wall": colors.HexColor("#d9dde1"), "glass": colors.HexColor("#bfe3ee"), "profile": colors.HexColor("#8a96a0"),
+             "seal": colors.HexColor("#a29bfe"), "magnet": colors.HexColor("#fdcb6e")}
+
+
+def plan_page(doc: Doc, product: dict, res: dict):
+    """Вид сверху: стены, стекла в толщину, открывание дверей, профили/уплотнители, размеры."""
+    from ..engine.plan import arc_points
+    plan = res.get("plan")
+    if not plan or not plan.get("items"):
+        return
+    size = landscape(A4)
+
+    def page(c, sz):
+        W, H = sz
+        y = doc.header(c, sz, "Вид сверху", product.get("name") or "")
+        box = (20 * mm, 22 * mm, W - 40 * mm, y - 30 * mm)
+        bbox = tuple(plan["bbox"])
+        tmp = View(bbox, box)
+        for _ in range(4):
+            S, th, al = 8 * mm / tmp.s, DIM_PT * PT_MM * mm / tmp.s, ARROW_MM * mm / tmp.s
+            tmp = View(dims_extent(bbox, plan["dims"], S, th, al), box)
+        v = tmp
+        S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
+        order = {"wall": 0, "swing": 1, "arrow": 1, "glass": 2, "profile": 3, "seal": 3, "magnet": 3}
+        for it in sorted(plan["items"], key=lambda i: order.get(i["kind"], 5)):
+            if "pts" in it:
+                path = c.beginPath()
+                path.moveTo(*v.p(*it["pts"][0]))
+                for pt in it["pts"][1:]:
+                    path.lineTo(*v.p(*pt))
+                path.close()
+                c.setFillColor(PLAN_FILL.get(it["kind"], LINE))
+                c.setStrokeColor(ACCENT if it["kind"] == "glass" else MUTED)
+                c.setLineWidth(0.6)
+                c.drawPath(path, stroke=1, fill=1)
+                if it["kind"] == "glass":
+                    xs = [p[0] for p in it["pts"]]
+                    ys = [p[1] for p in it["pts"]]
+                    cx, cy = v.p((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+                    c.setFillColor(ACCENT)
+                    c.setFont(doc.FB, 8)
+                    c.saveState()
+                    c.translate(cx, cy)
+                    if it["plane"] == "side":
+                        c.rotate(90)
+                    c.drawCentredString(0, 2.2 * mm, it["name"])
+                    c.restoreState()
+            elif it["kind"] == "swing":
+                c.setStrokeColor(MUTED)
+                c.setLineWidth(0.5)
+                c.setDash(3, 2)
+                pts = [v.p(*p) for p in (it.get("arc") or arc_points(it))]
+                for a, b in zip(pts, pts[1:]):
+                    c.line(*a, *b)
+                c.line(*v.p(*it["hinge"]), *v.p(*it["to"]))
+                c.setDash()
+            elif it["kind"] == "arrow":
+                c.setStrokeColor(MUTED)
+                c.setLineWidth(0.8)
+                (x1, y1), (x2, y2) = v.p(*it["p1"]), v.p(*it["p2"])
+                c.line(x1, y1, x2, y2)
+                d = 1 if x2 > x1 else -1
+                c.line(x2, y2, x2 - d * 2.5 * mm, y2 + 1.2 * mm)
+                c.line(x2, y2, x2 - d * 2.5 * mm, y2 - 1.2 * mm)
+        draw_dims(c, v, layout_dims(plan["dims"], bbox, S, th, al), doc.F, DIM_PT)
+        c.setFont(doc.F, 7.5)
+        c.setFillColor(MUTED)
+        c.drawString(20 * mm, 16 * mm, "Фронт внизу. Стекла — в толщину; пунктир — открывание дверей; серым — профили, фиолетовым — уплотнители, жёлтым — магнитные уплотнители.")
+
+    doc.add(size, page)
 
 
 def glass_sheet(doc: Doc, product: dict, res: dict, g: dict, part_no: str):
@@ -937,6 +1023,8 @@ def build_pdf(order: dict, products: list[dict], resolved: dict[str, dict], comp
         for pi, p in enumerate(products, 1):
             res = resolved[p["id"]]
             overview_page(doc, p, res)
+            if any(g.get("type") != "mirror" for g in res.get("glasses") or []):
+                plan_page(doc, p, res)
             pre = f"{pi}." if multi else ""
             _paged_table(doc, "Спецификация стекол", p.get("name") or "", GLASS_COLS, _glass_rows(res["bom"], pre),
                          "Стекла не заданы")

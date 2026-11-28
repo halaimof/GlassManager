@@ -14,6 +14,7 @@ export class CadCanvas {
     this.res = null;
     this.sel = null;
     this.showDims = 'detail'; // detail | overview | none
+    this.mode = 'front'; // front | plan (вид сверху)
     this.drag = null;
     this._bind();
     this.ro = new ResizeObserver(() => this.render());
@@ -36,8 +37,11 @@ export class CadCanvas {
 
   setSelection(sel) { this.sel = sel; this.render(); }
 
+  setMode(m) { this.mode = m; this.view = null; this.fit(); }
+
   extents() {
     const r = this.res;
+    if (this.mode === 'plan') return (r && r.plan && r.plan.bbox) || [0, 0, 1000, 500];
     if (!r || !r.glasses.length) return [0, 0, 1000, 2000];
     const planes = Object.fromEntries(r.planes.map((p) => [p.key, p]));
     let minx = 0, miny = 0, maxx = -Infinity, maxy = -Infinity;
@@ -129,6 +133,7 @@ export class CadCanvas {
 
   render() {
     if (!this.res || !this.view) return;
+    if (this.mode === 'plan') { this.renderPlan(); return; }
     const r = this.res, k = this.k();
     const svg = this.svg;
     while (svg.firstChild) svg.firstChild.remove();
@@ -221,5 +226,45 @@ export class CadCanvas {
       const ops = layoutDims(r.dims, this.extents(), 30 * k, fs, 8 * k);
       root.appendChild(renderDimOps(ops, k));
     }
+  }
+
+  // ---------------------------------------------------------------- вид сверху
+  renderPlan() {
+    const r = this.res, k = this.k();
+    const svg = this.svg;
+    while (svg.firstChild) svg.firstChild.remove();
+    this._applyView();
+    const sw = { 'vector-effect': 'non-scaling-stroke' };
+    const root = s('g');
+    svg.appendChild(root);
+    const fs = 12 * k;
+    const plan = r.plan;
+    if (!plan) { root.appendChild(s('text', { x: 0, y: 0, 'font-size': fs }, 'Вид сверху недоступен')); return; }
+    const P = (pts) => 'M' + pts.map(([x, y]) => `${x},${-y}`).join('L') + 'Z';
+    const order = { wall: 0, swing: 1, arrow: 1, glass: 2, profile: 3, seal: 3, magnet: 3 };
+    for (const it of [...plan.items].sort((a, b) => order[a.kind] - order[b.kind])) {
+      if (it.kind === 'wall') root.appendChild(s('path', { class: 'plan-wall', d: P(it.pts), ...sw, 'stroke-width': 1 }));
+      else if (it.kind === 'glass') {
+        const isSel = this.sel && this.sel.type === 'glass' && this.sel.id === it.id;
+        root.appendChild(s('path', { class: 'plan-glass' + (isSel ? ' sel' : ''), d: P(it.pts), ...sw, 'stroke-width': isSel ? 2 : 1.2,
+          onmousedown: (e) => { if (e.button === 0 && !e.shiftKey) { e.stopPropagation(); this.onSelect({ type: 'glass', id: it.id }); } } }, s('title', {}, it.name)));
+        const xs = it.pts.map((p) => p[0]), ys = it.pts.map((p) => p[1]);
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+        const vertical = it.plane === 'side';
+        const lbl = s('text', { class: 'glabel', x: cx, y: -cy, 'font-size': fs, 'text-anchor': 'middle', 'pointer-events': 'none',
+          transform: vertical ? `rotate(-90 ${cx} ${-cy}) translate(0 ${-fs * 0.8})` : `translate(0 ${-fs * 0.8})` }, it.name);
+        root.appendChild(lbl);
+      } else if (it.kind === 'swing') {
+        root.appendChild(s('path', { class: 'plan-swing', d: 'M' + it.arc.map(([x, y]) => `${x},${-y}`).join('L'), ...sw, 'stroke-width': 1 }));
+        root.appendChild(s('line', { class: 'plan-swing', x1: it.hinge[0], y1: -it.hinge[1], x2: it.to[0], y2: -it.to[1], ...sw, 'stroke-width': 1 }));
+      } else if (it.kind === 'arrow') {
+        const [x1, y1] = it.p1, [x2, y2] = it.p2, d = Math.sign(x2 - x1) || 1;
+        root.appendChild(s('path', { class: 'plan-swing', d: `M${x1},${-y1}L${x2},${-y2}M${x2 - d * 30},${-y2 - 14}L${x2},${-y2}L${x2 - d * 30},${-y2 + 14}`, ...sw, 'stroke-width': 1.4, fill: 'none' }));
+      } else {
+        root.appendChild(s('path', { class: 'plan-prof ' + it.kind, d: P(it.pts), ...sw, 'stroke-width': 1 }, s('title', {}, it.name)));
+      }
+    }
+    if (this.showDims !== 'none') root.appendChild(renderDimOps(layoutDims(plan.dims, plan.bbox, 30 * k, fs, 8 * k), k));
+    root.appendChild(s('text', { class: 'plane-label', x: (plan.bbox[0] + plan.bbox[2]) / 2, y: -plan.bbox[3] - 30 * k, 'font-size': fs, 'text-anchor': 'middle' }, 'ВИД СВЕРХУ · фронт внизу'));
   }
 }

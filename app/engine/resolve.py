@@ -13,6 +13,7 @@ from ..geometry.formula import FormulaError, eval_formula
 from ..geometry.quad import GeometryError, solve_quad
 from ..geometry.shapes import polygon_with_arcs, straight_edges, straight_plus_arc
 from .bom import build_bom
+from .plan import build_plan
 from .dims import glass_dims, product_dims
 from .hardware import apply_hardware
 from .library import Library, profile_deduction
@@ -101,13 +102,25 @@ class Ctx:
         e = panel["edges"][side]
         if e.get("override") not in (None, ""):
             return float(e["override"])
-        return self.hw_edge_ded.get((panel["id"], side), 0.0)
+        if (panel["id"], side) in self.hw_edge_ded:
+            return self.hw_edge_ded[(panel["id"], side)]
+        prof = self.profile(e)
+        if prof and prof.get("kind") == "magnet":
+            # угол: проём меряется до наружной плоскости соседнего стекла;
+            # торец стекла — на to_axis от оси соседнего стекла → вычет to_axis + T/2
+            T = float(panel.get("thickness") or self.settings.get("thickness") or 8)
+            return float(prof.get("to_axis") or 10) + (T / 2 if float(prof.get("angle") or 90) < 179 else 0.0)
+        return 0.0
 
     def joint_gap(self, left: dict, right: dict) -> float:
         for p, side in ((left, "right"), (right, "left")):
             ov = p["edges"][side].get("override")
             if ov not in (None, ""):
                 return float(ov)
+        ml, mr = self.profile(left["edges"]["right"]), self.profile(right["edges"]["left"])
+        mags = [m for m in (ml, mr) if m and m.get("kind") == "magnet"]
+        if mags:  # магнитная пара 180°: зазор = сумма «до стыка» обеих половин
+            return sum(float(m.get("to_axis") or 0) for m in mags) * (2 if len(mags) == 1 else 1)
         g = max(self.hw_joint_gap.get((left["id"], "right"), -1), self.hw_joint_gap.get((right["id"], "left"), -1))
         return g if g >= 0 else self.gaps.get("glass_glass", 0.0)
 
@@ -154,7 +167,7 @@ def _profile_layout(p: dict, g: dict, ends: dict, outline, ctx) -> tuple[list[di
             profs[side], secs[side] = prof, profile_section(prof, None)
     ext = {side: [0.0, 0.0] for side in secs}  # удлинение (+) / укорочение (−) у начала и конца кромки
     for v, vi, hz, hi in CORNERS:
-        if secs.get(v, {}).get("seal") or secs.get(hz, {}).get("seal"):
+        if any(secs.get(x, {}).get("seal") or secs.get(x, {}).get("magnet") for x in (v, hz)):
             continue
         if v in secs and hz in secs:
             if (profs[hz].get("corner") or "horizontal") == "vertical":
@@ -178,7 +191,8 @@ def _profile_layout(p: dict, g: dict, ends: dict, outline, ctx) -> tuple[list[di
         ax, ay, bx, by = ax - ux * ea, ay - uy * ea, bx + ux * eb, by + uy * eb
         o1, o2 = sec["out"], -sec["in"]
         pieces[side] = round(L + ea + eb, 1)
-        bands.append({"side": side, "name": profs[side]["name"], "length": pieces[side], "seal": bool(sec.get("seal")),
+        bands.append({"side": side, "name": profs[side]["name"], "length": pieces[side], "seal": bool(sec.get("seal")), "magnet": bool(sec.get("magnet")),
+                      "out": sec["out"], "in": sec["in"], "H": sec["H"],
                       "profile_id": profs[side]["id"], "pts": [
             [ax + nx * o1, ay + ny * o1], [bx + nx * o1, by + ny * o1], [bx + nx * o2, by + ny * o2], [ax + nx * o2, ay + ny * o2]]})
     return bands, pieces
@@ -486,6 +500,11 @@ def resolve(raw_data: dict, lib: Library) -> dict:
             ctx.warnings.append(f"{g['name']}: крепёж не построен — {e}")
 
     _seal_checks(glasses, ctx)
+    try:
+        plan = build_plan(data, glasses, planes, lib, meas)
+    except Exception as e:  # noqa: BLE001
+        plan = None
+        ctx.warnings.append(f"Вид сверху не построен — {e}")
 
     for i, g in enumerate(glasses, 1):
         g["pos"] = i
@@ -510,6 +529,7 @@ def resolve(raw_data: dict, lib: Library) -> dict:
         "glasses": glasses,
         "axes": axes_out,
         "hardware": hw_out,
+        "plan": plan,
         "dims": product_dims(glasses, planes),
         "warnings": ctx.warnings,
         "errors": ctx.errors,

@@ -85,7 +85,7 @@ def build_bom(data: dict, glasses: list[dict], lib: Library, by_id: dict[str, di
                 "manufacturer": lib.manufacturer_name(pr.get("manufacturer_id")),
                 "article": pr.get("article") or "",
                 "name": pr["name"],
-                "category": "Уплотнитель" if pr.get("kind") == "seal" else "Профиль",
+                "category": "Уплотнитель" if pr.get("kind") in ("seal", "magnet") else "Профиль",
                 "color": pr.get("color") or hw_color,
                 "qty": 0, "length": None, "unit": "шт", "note": "",
                 "bar": bar_length(pr), "kerf": cut_allowance(pr), "pieces": [],

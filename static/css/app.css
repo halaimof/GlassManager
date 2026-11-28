@@ -393,3 +393,14 @@ body.logged-out #main-nav, body.logged-out .topbar-right, body.logged-out #menu-
 svg.cad-svg .prof-band { fill: #8a96a0; fill-opacity: .35; stroke: #5d6d7e; }
 .prof-card { grid-template-columns: 1fr; }
 svg.cad-svg .prof-band.seal { fill: #6c5ce7; fill-opacity: .22; stroke: #6c5ce7; }
+svg.cad-svg .plan-wall { fill: #d9dde1; stroke: #7f8a93; }
+svg.cad-svg .plan-glass { fill: #bfe3ee; stroke: #1f6f8b; cursor: pointer; }
+svg.cad-svg .plan-glass.sel { fill: #8fd0e4; stroke: #0d5b75; }
+svg.cad-svg .plan-swing { fill: none; stroke: #7f8a93; stroke-dasharray: 6 4; }
+svg.cad-svg .plan-prof { fill: #8a96a0; stroke: #3d4a54; }
+svg.cad-svg .plan-prof.seal { fill: #a29bfe; stroke: #6c5ce7; }
+svg.cad-svg .plan-prof.magnet { fill: #fdcb6e; stroke: #b07d12; }
+.seg-mini { display: inline-flex; gap: 0; margin: 0 4px; }
+.seg-mini .btn { border-radius: 0; }
+.seg-mini .btn:first-child { border-radius: 6px 0 0 6px; }
+.seg-mini .btn:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }

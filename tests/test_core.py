@@ -163,6 +163,35 @@ def test_seal_with_flap_on_door_glass_joint():
     assert any("не перекрывает" in w for w in resolve(data, lib)["warnings"])
 
 
+def test_magnet_corner_and_plan_view():
+    """Угловая: магнитный уплотнитель 90° (10 мм до оси соседнего стекла) на угловых кромках; вид сверху."""
+    mag = {"kind": "magnet", "angle": 90, "to_axis": 10, "height": 10, "slot": 8, "length": 2500}
+    lib = Library({"profiles": {"m": {"id": "m", "name": "Магнит 90°", "data": mag}}})
+    data = tmpl("corner")
+    data["measurement"].update({"width_top": 1200, "height_left": 2000, "depth": 900})
+    base = resolve(data, Library())
+    data["panels"][1]["edges"]["right"]["profile_id"] = "m"
+    data["panels"][2]["edges"]["left"]["profile_id"] = "m"
+    res = resolve(data, lib)
+    fb = {g["id"]: g for g in base["glasses"]}
+    for g in res["glasses"][1:]:
+        assert g["w"] == pytest.approx(fb[g["id"]]["w"] - 14)        # 10 до оси + половина толщины 8
+    plan = res["plan"]
+    kinds = [it["kind"] for it in plan["items"]]
+    assert kinds.count("glass") == 3 and "swing" in kinds and kinds.count("magnet") == 2 and "wall" in kinds
+    side = next(it for it in plan["items"] if it["kind"] == "glass" and it["plane"] == "side")
+    assert side["pts"][0][0] == pytest.approx(1200 - 8)
+    # 180°: магнитная пара дверь–дверь → зазор = сумма
+    d2 = tmpl("fixed_door_fixed")
+    d2["panels"][0]["edges"]["right"]["profile_id"] = "m"
+    d2["panels"][1]["edges"]["left"]["profile_id"] = "m"
+    mag["angle"] = 180
+    gl = resolve(d2, lib)["glasses"]
+    assert gl[1]["x"] - (gl[0]["x"] + gl[0]["w"]) == pytest.approx(20)
+    sl = resolve(tmpl("sliding"), Library())["plan"]
+    assert any(it["kind"] == "arrow" for it in sl["items"])
+
+
 def test_manual_override_wins():
     data = tmpl("door_fixed")
     data["panels"][1]["width_override"] = 555.5

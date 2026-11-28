@@ -62,8 +62,13 @@ export async function constructorPage(root, pid) {
   root.appendChild(shell);
 
   const dimBtns = {};
+  const viewBtns = {};
   const canvasTools = h('div.canvas-tools',
     h('button.btn.sm', { onclick: () => canvas.fit(), title: 'Показать всё' }, '⤢ Вписать'),
+    h('span.seg-mini', ...[['front', 'Спереди'], ['plan', 'Сверху']].map(([k, label]) => {
+      viewBtns[k] = h('button.btn.sm' + (k === 'front' ? '.on' : ''), { onclick: () => { canvas.setMode(k); Object.entries(viewBtns).forEach(([kk, b]) => b.classList.toggle('on', kk === k)); } }, label);
+      return viewBtns[k];
+    })),
     ...[['detail', 'Размеры детали'], ['overview', 'Общие размеры'], ['none', 'Без размеров']].map(([k, label]) => {
       dimBtns[k] = h('button.btn.sm' + (k === 'detail' ? '.on' : ''), { onclick: () => { canvas.showDims = k; Object.entries(dimBtns).forEach(([kk, b]) => b.classList.toggle('on', kk === k)); canvas.render(); } }, label);
       return dimBtns[k];

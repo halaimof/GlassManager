@@ -118,6 +118,7 @@ function profileCards(p, g, res, lists) {
         : (sealBands.length ? 'Соседнего стекла рядом нет — лепесток ни на что не ложится' : '')) : null,
       h('div.col', { style: { gap: '2px' } },
         h('b', pr.name),
+        d.kind === 'magnet' ? h('span.small', `магнитный ${d.angle || 90}° · до оси/стыка ${fmt(d.to_axis)} · паз ${fmt(d.slot)}`) :
         d.kind === 'seal' ? h('span.small', `уплотнитель ${fmt(d.depth)}×${fmt(d.height)} · паз ${fmt(d.slot)} · лепесток ${fmt(d.flap)} · размеры стекол не меняет`)
           : h('span.small', `${fmt(d.depth)}×${fmt(d.height)} · паз ${fmt(d.slot || d.thickness_max)} · от стены до стекла ${d.wall_to_glass != null ? fmt(d.wall_to_glass) : '—'} · вычет ${fmt(pr.deduction)} мм`),
         bad ? h('span.small', { style: { color: '#c0392b' } }, `Стекло ${fmt(thick)} мм не подходит в паз этого профиля`) : null,
@@ -138,7 +139,7 @@ function glassProps(ctx, id) {
   const wm = p.width.mode;
   const others = data.panels.filter((x) => x.id !== id);
   const ops = data.operations.filter((o) => o.panel_id === id);
-  const profOpts = lists.profiles.map((pr) => [pr.id, (pr.data || {}).kind === 'seal' ? `${pr.name} (уплотнитель)` : `${pr.name} (−${fmt(pr.deduction)})`]);
+  const profOpts = lists.profiles.map((pr) => [pr.id, (pr.data || {}).kind === 'seal' ? `${pr.name} (уплотнитель)` : (pr.data || {}).kind === 'magnet' ? `${pr.name} (магнит ${(pr.data || {}).angle || 90}°)` : `${pr.name} (−${fmt(pr.deduction)})`]);
   const edgeRow = (side) => {
     const e = p.edges[side];
     const kinds = side === 'top' ? TOP_KINDS : side === 'bottom' ? BOTTOM_KINDS : SIDE_KINDS;
