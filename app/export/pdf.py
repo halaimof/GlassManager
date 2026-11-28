@@ -721,7 +721,7 @@ def plan_page(doc: Doc, product: dict, res: dict):
 
 SL_FILL = {"glass": GLASS_FILL, "track": colors.HexColor("#aab4bc"), "bolt": colors.HexColor("#7f8a93"),
            "hw": colors.HexColor("#5d6d7e"), "roller": colors.HexColor("#d6dbdf"), "profile": colors.HexColor("#aab4bc"),
-           "guide": colors.HexColor("#c8ced3")}
+           "guide": colors.HexColor("#c8ced3"), "slot": colors.white}
 
 
 def sliding_page(doc: Doc, product: dict, res: dict):

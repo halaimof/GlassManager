@@ -249,6 +249,16 @@ def test_sliding_system():
     data["sliding"]["fixed_width"] = "1100"
     data["measurement"]["width_top"] = 1800
     assert len(resolve(data, Library())["glasses"][0]["holes"]) == 3
+    # направляющая BE-238: у края двери, проверки паза и посадки
+    r2 = resolve(data, Library())
+    d2 = r2["glasses"][1]
+    assert r2["sliding"]["front_guide"][0] == pytest.approx(d2["x"]) and r2["sliding"]["front_guide"][3] == 23
+    assert not any("направляющ" in w for w in r2["warnings"])
+    data["sliding"]["door_bottom"] = 3
+    assert any("ниже дна паза" in w for w in resolve(data, Library())["warnings"])
+    data["sliding"]["door_bottom"] = 10
+    data["settings"]["thickness"] = 16
+    assert any("не входит в паз" in w for w in resolve(data, Library())["warnings"])
     data["sliding"]["enabled"] = False
     assert not resolve(data, Library())["sliding"]
 

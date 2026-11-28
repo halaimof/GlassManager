@@ -90,7 +90,8 @@ function productProps(ctx) {
 
 // ------------------------------------------------------------------ раздвижная система
 const SL_DEF = { fixed_width: 'A / 2', overlap: 50, glass_gap: 35, fixed_bottom: 5, door_bottom: 10, door_top_drop: 0, track_y: 65, track_h: 30, track_t: 10,
-  mount_d: 12, mount_edge: 100, mount_count: 0, roller_y: 40, roller_edge: 80, roller_d: 12, stop_y: 115, stop_d: 10, stop_count: 2, track_length: 'L' };
+  mount_d: 12, mount_edge: 100, mount_count: 0, roller_y: 40, roller_edge: 80, roller_d: 12, stop_y: 115, stop_d: 10, stop_count: 2, track_length: 'L',
+  guide_len: 50.5, guide_w: 31, guide_h: 23, guide_slot: 14, guide_floor: 4, guide_offset: 0 };
 function slidingSection(ctx) {
   const { data, res, change, lists } = ctx;
   const sl = data.sliding || {};
@@ -132,6 +133,12 @@ function slidingSection(ctx) {
         num('roller_d', 'Ø отверстия ролика'),
         num('stop_y', 'Ограничитель от верха двери'), num('stop_d', 'Ø отверстия ограничителя'),
         field('Ограничителей', numInput(val('stop_count'), set('stop_count'), { key: 'sl.sc' }))),
+      h('div.sec-title.small', 'Направляющая напольная (по умолчанию BE-238)'),
+      h('div.grid2',
+        num('guide_len', 'Длина (вдоль двери)', '50,5'), num('guide_w', 'Ширина', '31'),
+        num('guide_h', 'Высота', '23'), num('guide_slot', 'Паз', '14'),
+        num('guide_floor', 'Дно паза', '4'),
+        num('guide_offset', 'От края двери', 'край, который заходит на неподвижное стекло; 0 — вплотную')),
       h('div.sec-title.small', 'Модели из базы (для спецификации)'),
       compSel('track', 'Трек', [...lists.profiles, ...lists.hardware]),
       compSel('roller', 'Ролик', lists.hardware), compSel('stop', 'Ограничитель', lists.hardware),

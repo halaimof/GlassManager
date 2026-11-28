@@ -26,7 +26,10 @@ DEFAULTS = {
     "mount_d": 12, "mount_edge": 100, "mount_count": 0,     # 0 — авто: 2, при ширине > 1000 — 3
     "roller_y": 40, "roller_edge": 80, "roller_d": 12,
     "stop_y": 115, "stop_d": 10, "stop_count": 2,
-    "track_length": "L",       # формула длины трека: L — проём, Ws/Wd — ширины стекол
+    "track_length": "L",
+    # напольная направляющая (по умолчанию BE-238): длина вдоль двери, ширина, высота, паз, дно паза
+    "guide_len": 50.5, "guide_w": 31, "guide_h": 23, "guide_slot": 14, "guide_floor": 4,
+    "guide_offset": 0,         # от края двери (со стороны неподвижного стекла в закрытом положении) до направляющей       # формула длины трека: L — проём, Ws/Wd — ширины стекол
     "components": {},          # {"track": id, "roller": id, "stop": id, "mount": id, "guide": id, "support": id}
 }
 
@@ -142,6 +145,24 @@ def info(data: dict, st: dict | None, glasses: list[dict], planes: list[dict], m
     ov = (fixed["x"] + fixed["w"]) - door["x"] if st["door_right"] else (door["x"] + door["w"]) - fixed["x"]
     if ov < 10:
         warnings.append(f"Раздвижная: перехлёст двери над неподвижным стеклом всего {ov:.0f} мм")
+    # направляющая: у края двери, который в закрытом положении заходит на неподвижное стекло
+    gl, gw, gh = _f(P["guide_len"], 50.5), _f(P["guide_w"], 31), _f(P["guide_h"], 23)
+    gslot, gfloor, goff = _f(P["guide_slot"], 14), _f(P["guide_floor"], 4), _f(P["guide_offset"])
+    if st["door_right"]:
+        gx0 = door["x"] + goff
+    else:
+        gx0 = door["x"] + door["w"] - goff - gl
+    front_guide = [gx0, 0.0, gx0 + gl, gh]
+    Td = float(door.get("thickness") or T)
+    db = _f(P["door_bottom"])
+    if db < gfloor:
+        warnings.append(f"Раздвижная: низ двери ({db:g} мм) ниже дна паза направляющей ({gfloor:g} мм) — дверь будет тереться")
+    elif gh - db < 8:
+        warnings.append(f"Раздвижная: дверь заходит в направляющую всего на {gh - db:g} мм")
+    if Td > gslot:
+        warnings.append(f"Раздвижная: дверь {Td:g} мм не входит в паз направляющей {gslot:g} мм")
+    if _f(P["glass_gap"], 35) + Td / 2 < gw / 2 + 1:
+        warnings.append("Раздвижная: направляющая шире промежутка между стеклами — упрётся в неподвижное стекло")
     door_top = door["y"] + door["h"]
     if door_top - _f(P["roller_y"]) < ty + _f(P["track_h"]) / 2 - 1:
         warnings.append("Раздвижная: ось роликов ниже верха трека — проверьте «ролик от верха двери» и «трек от верха»")
@@ -163,6 +184,7 @@ def info(data: dict, st: dict | None, glasses: list[dict], planes: list[dict], m
                      "qty": qty, "length": length, "unit": "шт", "note": "раздвижная система" + ("" if m else " (модель не выбрана)")})
     return {"params": {k: v for k, v in P.items() if k != "components"}, "fixed_id": fixed["id"], "door_id": door["id"],
             "door_right": st["door_right"], "track_length": round(track_len, 1), "track_x": x0, "front_track": front_track,
+            "front_guide": front_guide, "guide_x": gx0,
             "overlap": round(ov, 1), "bom": rows, "section": section(P, T, float(door.get("thickness") or T)),
             "glass_gap": _f(P["glass_gap"], 35)}
 
@@ -206,7 +228,12 @@ def section(P: dict, T: float, Td: float) -> dict:
     rect(xd1, sc - 9, xd1 + 6, sc + 9, "hw")
     # низ: опорный профиль под неподвижным стеклом, направляющая у двери
     rect(-3, floor, T + 3, floor + fb + 12, "profile")
-    rect(xd0 - 9, floor, xd1 + 9, floor + db + 22, "guide")
+    gw, gh = _f(P["guide_w"], 31), _f(P["guide_h"], 23)
+    gs, gf = _f(P["guide_slot"], 14), _f(P["guide_floor"], 4)
+    gc = (xd0 + xd1) / 2
+    rect(gc - gw / 2, floor, gc + gw / 2, floor + gh, "guide")
+    rect(gc - gs / 2, floor + gf, gc + gs / 2, floor + gh, "slot")
+    rect(xd0, brk - 6, xd1, floor + db, "glass")
     items.append({"t": "line", "p1": [-40, floor], "p2": [xd1 + 40, floor], "cls": "floor"})
     dims = [
         {"p1": [-22, 0], "p2": [-22, -ty], "text": f"{ty:g}", "dir": "v"},
@@ -214,10 +241,12 @@ def section(P: dict, T: float, Td: float) -> dict:
         {"p1": [xd1 + 34, -drop], "p2": [xd1 + 34, sc], "text": f"{sy:g}", "dir": "v"},
         {"p1": [T, 18], "p2": [xd0, 18], "text": f"{gap:g}", "dir": "h"},
         {"p1": [-22, floor], "p2": [-22, floor + fb], "text": f"{fb:g}", "dir": "v"},
-        {"p1": [xd1 + 22, floor], "p2": [xd1 + 22, floor + db], "text": f"{db:g}", "dir": "v"},
+        {"p1": [gc + gw / 2 + 8, floor], "p2": [gc + gw / 2 + 8, floor + db], "text": f"{db:g}", "dir": "v"},
+        {"p1": [gc + gw / 2 + 20, floor], "p2": [gc + gw / 2 + 20, floor + gh], "text": f"{gh:g}", "dir": "v"},
     ]
     labels = [
         {"p": [T, 6], "text": "неподвижное", "anchor": "end"}, {"p": [xd0, -drop + 6], "text": "дверь"},
         {"p": [T + tt + 2, -ty - th / 2 - 8], "text": f"трек {th:g}×{tt:g}"},
     ]
-    return {"items": items, "dims": dims, "labels": labels, "bbox": [-45, floor - 10, xd1 + 50, 30]}
+    labels.append({"p": [gc - gw / 2 - 2, floor + gh + 3], "text": "направляющая", "anchor": "end"})
+    return {"items": items, "dims": dims, "labels": labels, "bbox": [-45, floor - 10, max(xd1 + 50, gc + gw / 2 + 30), 30]}

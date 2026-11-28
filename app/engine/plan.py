@@ -149,9 +149,11 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
         fg = front_geo.get(sl["fixed_id"])
         dg = front_geo.get(sl["door_id"])
         if fg and dg:
-            gx = fg[1] - 70 if sl["door_right"] else fg[0] + 30
+            P = sl["params"]
+            gl, gw = float(P.get("guide_len") or 50.5), float(P.get("guide_w") or 31)
+            cy = dg[2] + dg[3] / 2
             items.append({"kind": "profile", "name": "Направляющая напольная", "pts":
-                          _rect(gx, dg[2] - 8, gx + 40, dg[2] + dg[3] + 8), "glass_id": sl["door_id"]})
+                          _rect(sl["guide_x"], cy - gw / 2, sl["guide_x"] + gl, cy + gw / 2), "glass_id": sl["door_id"]})
 
     # профили и уплотнители на торцах (сечение в плане)
     for g in glasses:

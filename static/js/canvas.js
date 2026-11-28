@@ -219,6 +219,10 @@ export class CadCanvas {
     }
     // размеры рисуются поверх всех стекол
     // раздвижная: трек на виде спереди
+    if (r.sliding && r.sliding.front_guide) {
+      const [gx0, gy0, gx1, gy1] = r.sliding.front_guide;
+      root.appendChild(s('rect', { class: 'sl-track', x: gx0, y: -gy1, width: gx1 - gx0, height: gy1 - gy0, ...sw, 'stroke-width': 1, 'pointer-events': 'none' }, s('title', {}, 'Направляющая')));
+    }
     if (r.sliding && r.sliding.front_track) {
       const [tx0, ty0, tx1, ty1] = r.sliding.front_track;
       root.appendChild(s('rect', { class: 'sl-track', x: tx0, y: -ty1, width: tx1 - tx0, height: ty1 - ty0, ...sw, 'stroke-width': 1, 'pointer-events': 'none' }, s('title', {}, `Трек ${fmt(r.sliding.track_length)} мм`)));

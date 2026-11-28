@@ -362,7 +362,7 @@ export function slidingSectionSvg(sec, { height = 300 } = {}) {
   const svg = s('svg', { viewBox: `${x0} ${-y1} ${x1 - x0} ${y1 - y0}`, class: 'prof-sec', style: `width:100%;height:${height}px;display:block` });
   const fs = (y1 - y0) * 0.032;
   const lw = fs * 0.08;
-  const fill = { glass: '#e8f3f7', track: '#aab4bc', bolt: '#7f8a93', hw: '#5d6d7e', roller: '#d6dbdf', profile: '#aab4bc', guide: '#c8ced3' };
+  const fill = { glass: '#e8f3f7', track: '#aab4bc', bolt: '#7f8a93', hw: '#5d6d7e', roller: '#d6dbdf', profile: '#aab4bc', guide: '#c8ced3', slot: '#ffffff' };
   const stroke = { glass: '#1f6f8b', roller: '#5d6d7e' };
   for (const it of sec.items) {
     if (it.t === 'rect') svg.appendChild(s('rect', { x: it.x0, y: -it.y1, width: it.x1 - it.x0, height: it.y1 - it.y0, fill: fill[it.cls] || '#ccc', stroke: stroke[it.cls] || '#24323c', 'stroke-width': lw * 1.3 }));
