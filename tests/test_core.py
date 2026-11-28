@@ -198,6 +198,27 @@ def test_magnet_corner_and_plan_view():
     d3["panels"][0]["hinge_side"] = "left"
     sw = swings(d3)
     assert sorted(x["dir"] for x in sw) == ["in", "out"] and all(x["hinge"][0] == pytest.approx(0, abs=50) for x in sw)
+    # задевание: широкая дверь внутрь упирается в заднюю стену угловой
+    d4 = tmpl("corner")
+    d4["measurement"].update({"width_top": 1200, "height_left": 2000, "depth": 900})
+    d4["panels"][0]["width"] = {"mode": "value", "value": 1000, "formula": ""}
+    d4["panels"][0]["opening"] = "in"
+    d4["panels"][0]["hinge_side"] = "left"
+    r4 = resolve(d4, Library())
+    assert any("задевает" in w and "стену" in w for w in r4["warnings"])
+    assert any(it["kind"] == "clash" for it in r4["plan"]["items"])
+    d4["panels"][0]["opening"] = "out"
+    assert not any("задевает" in w for w in resolve(d4, Library())["warnings"])
+    # петли в одну сторону, а дверь «в обе стороны» — предупреждение; маятниковые — авто «в обе»
+    hinge = {"id": "h", "name": "Петля 90", "data": {"category_id": "c", "connection": "glass-glass", "swing": "one", "sides": []}}
+    lib2 = Library({"hardware": {"h": hinge}, "categories": {"c": {"id": "c", "name": "Петли", "data": {}}}})
+    d5 = tmpl("door_fixed")
+    d5["hardware"] = [{"id": "i1", "model_id": "h", "targets": {"A": {"panel_id": d5["panels"][0]["id"], "edge": "right"}}, "qty": 2}]
+    d5["panels"][0]["opening"] = "both"
+    assert any("в одну сторону" in w for w in resolve(d5, lib2)["warnings"])
+    hinge["data"]["swing"] = "both"
+    d5["panels"][0]["opening"] = None
+    assert sorted(x["dir"] for x in [it for it in resolve(d5, lib2)["plan"]["items"] if it["kind"] == "swing"]) == ["in", "out"]
     sl = resolve(tmpl("sliding"), Library())["plan"]
     assert any(it["kind"] == "arrow" for it in sl["items"])
 

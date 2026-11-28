@@ -77,6 +77,8 @@ export async function hardwareEditor(root, id) {
         field('Артикул', textInput(d.article, (v) => { d.article = v; markDirty(); })),
         field('Цвет / покрытие', textInput(d.color, (v) => { d.color = v; markDirty(); }))),
       field('Тип соединения', selectInput(Object.entries(m.connection_types), d.connection, (v) => { d.connection = v; markDirty(); })),
+      field('Открывание (для петель)', selectInput([['one', 'В одну сторону'], ['both', 'В обе стороны (маятниковая)']], d.swing || 'one', (v) => { d.swing = v; markDirty(); }),
+        'Дверь с маятниковыми петлями по умолчанию открывается в обе стороны; с односторонними — нельзя «в обе стороны»'),
       field('Зазор узла', numInput(d.joint_gap, (v) => { d.joint_gap = v; markDirty(); }, { unit: 'мм', placeholder: 'не влияет' }), 'Если задан — используется в расчёте стекол на этом стыке'),
       field('Примечание (спецификация)', textInput(d.note, (v) => { d.note = v; markDirty(); })),
       h('div.props-sec',

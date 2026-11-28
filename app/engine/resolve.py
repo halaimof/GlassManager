@@ -502,6 +502,7 @@ def resolve(raw_data: dict, lib: Library) -> dict:
     _seal_checks(glasses, ctx)
     try:
         plan = build_plan(data, glasses, planes, lib, meas)
+        ctx.warnings.extend(plan.get("warnings") or [])
     except Exception as e:  # noqa: BLE001
         plan = None
         ctx.warnings.append(f"Вид сверху не построен — {e}")

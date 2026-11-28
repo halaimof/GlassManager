@@ -20,9 +20,9 @@ def _rect(x0, y0, x1, y1):
     return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 
 
-def _hinge_edges(data: dict, lib) -> dict[str, str]:
-    """Кромка петель у двери: по установленным петлям, иначе — у соседнего стекла/стены."""
-    out: dict[str, str] = {}
+def _hinge_edges(data: dict, lib) -> dict[str, tuple[str, str, str]]:
+    """Петли двери: {panel_id: (кромка, открывание петли one|both, название)}."""
+    out: dict[str, tuple[str, str, str]] = {}
     for inst in data.get("hardware", []):
         model = lib.get("hardware", inst.get("model_id"))
         if not model:
@@ -32,12 +32,13 @@ def _hinge_edges(data: dict, lib) -> dict[str, str]:
             continue
         for t in (inst.get("targets") or {}).values():
             if t.get("panel_id") and t.get("edge") in ("left", "right"):
-                out.setdefault(t["panel_id"], t["edge"])
+                out.setdefault(t["panel_id"], (t["edge"], model.get("swing") or "one", model["name"]))
     return out
 
 
 def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: dict) -> dict:
     s = data.get("settings") or {}
+    warnings: list[str] = []
     items: list[dict] = []
     dims: list[dict] = []
     if not glasses:
@@ -87,17 +88,26 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
         side_geo[g["id"]] = (a, b, T)
 
     # двери: открывание наружу / внутрь / в обе стороны (маятник) на 90°
-    def directions(pn):
-        o = pn.get("opening") or "out"
-        return {"out": [-1], "in": [1], "both": [-1, 1]}.get(o, [-1])
+    def opening_of(g):
+        """Куда открывается: задано у двери, иначе по петлям (маятниковые — в обе стороны)."""
+        o = g["panel"].get("opening") or "auto"
+        hg = hinges.get(g["id"])
+        if o == "auto":
+            o = "both" if hg and hg[1] == "both" else "out"
+        if o == "both" and hg and hg[1] != "both":
+            warnings.append(f"{g['name']}: петли «{hg[2]}» открываются в одну сторону, а дверь задана «в обе стороны»")
+        return o
+
+    def directions(g):
+        return {"out": [-1], "in": [1], "both": [-1, 1]}.get(opening_of(g), [-1])
 
     def hinge_side(g):
         pn = g["panel"]
         if pn.get("hinge_side") in ("left", "right"):
             return pn["hinge_side"]
-        he = hinges.get(g["id"])
-        if he:
-            return he
+        hg = hinges.get(g["id"])
+        if hg:
+            return hg[0]
         return "right" if pn.get("_kind_right") == "glass" else ("left" if pn.get("_kind_left") == "glass" else
                                                                  ("left" if pn.get("_kind_left") == "wall" else "right"))
 
@@ -108,7 +118,7 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
             px = a if he == "left" else b
             w = b - a
             sign = 1 if he == "left" else -1
-            for d in directions(g["panel"]):
+            for d in directions(g):
                 hy = y0 if d < 0 else y0 + T  # наружу — от наружной плоскости, внутрь — от внутренней
                 items.append({"kind": "swing", "hinge": [px, hy], "r": w, "from": [px + sign * w, hy], "to": [px, hy + d * w],
                               "id": g["id"], "dir": "in" if d > 0 else "out"})
@@ -126,7 +136,7 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
             he = hinge_side(g)
             px = a if he == "left" else b
             w = b - a
-            for d in directions(g["panel"]):
+            for d in directions(g):
                 hx = W if d < 0 else W - T  # наружу — вправо (x > W), внутрь — в душевую
                 items.append({"kind": "swing", "hinge": [hx, px], "r": w, "from": [hx, px + (w if px == a else -w)],
                               "to": [hx - d * w, px], "id": g["id"], "dir": "in" if d > 0 else "out"})
@@ -159,7 +169,9 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
                     pts = _rect(cx - H / 2, b - inn, cx + H / 2, b + out)
             else:
                 continue
-            items.append({"kind": kind, "name": pr["name"], "pts": pts})
+            items.append({"kind": kind, "name": pr["name"], "pts": pts, "glass_id": g["id"]})
+
+    _check_clashes(items, warnings)
 
     # размеры: ширины стекол фронта и проём — снаружи (спереди), глубина — справа
     for g in front:
@@ -180,7 +192,46 @@ def build_plan(data: dict, glasses: list[dict], planes: list[dict], lib, meas: d
             xs += [p[0] for p in it["arc"]]
             ys += [p[1] for p in it["arc"]]
     bbox = [min(xs), min(ys), max(xs), max(ys)]
-    return {"items": items, "dims": dims, "bbox": bbox, "W": W, "D": D}
+    return {"items": items, "dims": dims, "bbox": bbox, "W": W, "D": D, "warnings": warnings}
+
+
+def _check_clashes(items: list[dict], warnings: list[str]) -> None:
+    """Задевание: сектор, который заметает дверь при открывании на 90°, против стен,
+    других стекол и их профилей. Пересечения отмечаются на плане красным."""
+    from shapely.geometry import Polygon
+
+    names = {it["id"]: it["name"] for it in items if it["kind"] == "glass"}
+    obstacles = []
+    for it in items:
+        if it["kind"] == "wall":
+            obstacles.append(("стену", None, Polygon(it["pts"])))
+        elif it["kind"] == "glass":
+            obstacles.append((f"стекло «{it['name']}»", it["id"], Polygon(it["pts"])))
+        elif it["kind"] in ("profile", "seal", "magnet"):
+            obstacles.append((f"«{it['name']}» ({names.get(it.get('glass_id'), '')})", it.get("glass_id"), Polygon(it["pts"])))
+    clashes = []
+    for it in items:
+        if it["kind"] != "swing":
+            continue
+        arc = arc_points(it, 48)
+        sector = Polygon([it["hinge"], *arc]).buffer(-1.0)  # допуск 1 мм — касание у петли не считается
+        if sector.is_empty:
+            continue
+        hit = []
+        for label, gid, poly in obstacles:
+            if gid == it["id"]:
+                continue
+            inter = sector.intersection(poly)
+            if inter.area > 1.0:
+                hit.append(label)
+                for geom in getattr(inter, "geoms", [inter]):
+                    if geom.geom_type == "Polygon" and geom.area > 1.0:
+                        clashes.append({"kind": "clash", "pts": [list(p) for p in geom.exterior.coords[:-1]]})
+        if hit:
+            it["clash"] = hit
+            where = "внутрь" if it.get("dir") == "in" else "наружу"
+            warnings.append(f"{names.get(it['id'], 'Дверь')}: при открывании {where} задевает " + ", ".join(dict.fromkeys(hit)))
+    items.extend(clashes)
 
 
 def arc_points(it: dict, steps: int = 24) -> list[list[float]]:

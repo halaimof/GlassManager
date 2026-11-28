@@ -648,7 +648,7 @@ def _draw_product(c, doc: Doc, res: dict, box):
 
 
 PLAN_FILL = {"wall": colors.HexColor("#d9dde1"), "glass": colors.HexColor("#bfe3ee"), "profile": colors.HexColor("#8a96a0"),
-             "seal": colors.HexColor("#a29bfe"), "magnet": colors.HexColor("#fdcb6e")}
+             "seal": colors.HexColor("#a29bfe"), "magnet": colors.HexColor("#fdcb6e"), "clash": colors.HexColor("#f5b7b1")}
 
 
 def plan_page(doc: Doc, product: dict, res: dict):
@@ -670,7 +670,7 @@ def plan_page(doc: Doc, product: dict, res: dict):
             tmp = View(dims_extent(bbox, plan["dims"], S, th, al), box)
         v = tmp
         S, th, al = 8 * mm / v.s, DIM_PT * PT_MM * mm / v.s, ARROW_MM * mm / v.s
-        order = {"wall": 0, "swing": 1, "arrow": 1, "glass": 2, "profile": 3, "seal": 3, "magnet": 3}
+        order = {"wall": 0, "swing": 1, "arrow": 1, "glass": 2, "profile": 3, "seal": 3, "magnet": 3, "clash": 4}
         for it in sorted(plan["items"], key=lambda i: order.get(i["kind"], 5)):
             if "pts" in it:
                 path = c.beginPath()
@@ -679,7 +679,7 @@ def plan_page(doc: Doc, product: dict, res: dict):
                     path.lineTo(*v.p(*pt))
                 path.close()
                 c.setFillColor(PLAN_FILL.get(it["kind"], LINE))
-                c.setStrokeColor(ACCENT if it["kind"] == "glass" else MUTED)
+                c.setStrokeColor(ACCENT if it["kind"] == "glass" else (CUT if it["kind"] == "clash" else MUTED))
                 c.setLineWidth(0.6)
                 c.drawPath(path, stroke=1, fill=1)
                 if it["kind"] == "glass":
@@ -695,7 +695,7 @@ def plan_page(doc: Doc, product: dict, res: dict):
                     c.drawCentredString(0, 2.2 * mm, it["name"])
                     c.restoreState()
             elif it["kind"] == "swing":
-                c.setStrokeColor(MUTED)
+                c.setStrokeColor(CUT if it.get("clash") else MUTED)
                 c.setLineWidth(0.5)
                 c.setDash(3, 2)
                 pts = [v.p(*p) for p in (it.get("arc") or arc_points(it))]
@@ -714,7 +714,7 @@ def plan_page(doc: Doc, product: dict, res: dict):
         draw_dims(c, v, layout_dims(plan["dims"], bbox, S, th, al), doc.F, DIM_PT)
         c.setFont(doc.F, 7.5)
         c.setFillColor(MUTED)
-        c.drawString(20 * mm, 16 * mm, "Фронт внизу. Стекла — в толщину; пунктир — открывание дверей; серым — профили, фиолетовым — уплотнители, жёлтым — магнитные уплотнители.")
+        c.drawString(20 * mm, 16 * mm, "Фронт внизу. Стекла — в толщину; пунктир — открывание дверей; серым — профили, фиолетовым — уплотнители, жёлтым — магнитные уплотнители, красным — задевание двери при открывании.")
 
     doc.add(size, page)
 

@@ -241,7 +241,7 @@ export class CadCanvas {
     const plan = r.plan;
     if (!plan) { root.appendChild(s('text', { x: 0, y: 0, 'font-size': fs }, 'Вид сверху недоступен')); return; }
     const P = (pts) => 'M' + pts.map(([x, y]) => `${x},${-y}`).join('L') + 'Z';
-    const order = { wall: 0, swing: 1, arrow: 1, glass: 2, profile: 3, seal: 3, magnet: 3 };
+    const order = { wall: 0, swing: 1, arrow: 1, glass: 2, profile: 3, seal: 3, magnet: 3, clash: 4 };
     for (const it of [...plan.items].sort((a, b) => order[a.kind] - order[b.kind])) {
       if (it.kind === 'wall') root.appendChild(s('path', { class: 'plan-wall', d: P(it.pts), ...sw, 'stroke-width': 1 }));
       else if (it.kind === 'glass') {
@@ -255,11 +255,13 @@ export class CadCanvas {
           transform: vertical ? `rotate(-90 ${cx} ${-cy}) translate(0 ${-fs * 0.8})` : `translate(0 ${-fs * 0.8})` }, it.name);
         root.appendChild(lbl);
       } else if (it.kind === 'swing') {
-        root.appendChild(s('path', { class: 'plan-swing', d: 'M' + it.arc.map(([x, y]) => `${x},${-y}`).join('L'), ...sw, 'stroke-width': 1 }));
+        root.appendChild(s('path', { class: 'plan-swing' + (it.clash ? ' clash' : ''), d: 'M' + it.arc.map(([x, y]) => `${x},${-y}`).join('L'), ...sw, 'stroke-width': 1 }));
         root.appendChild(s('line', { class: 'plan-swing', x1: it.hinge[0], y1: -it.hinge[1], x2: it.to[0], y2: -it.to[1], ...sw, 'stroke-width': 1 }));
       } else if (it.kind === 'arrow') {
         const [x1, y1] = it.p1, [x2, y2] = it.p2, d = Math.sign(x2 - x1) || 1;
         root.appendChild(s('path', { class: 'plan-swing', d: `M${x1},${-y1}L${x2},${-y2}M${x2 - d * 30},${-y2 - 14}L${x2},${-y2}L${x2 - d * 30},${-y2 + 14}`, ...sw, 'stroke-width': 1.4, fill: 'none' }));
+      } else if (it.kind === 'clash') {
+        root.appendChild(s('path', { class: 'plan-clash', d: P(it.pts), ...sw, 'stroke-width': 1.5 }, s('title', {}, 'Задевание при открывании')));
       } else {
         root.appendChild(s('path', { class: 'plan-prof ' + it.kind, d: P(it.pts), ...sw, 'stroke-width': 1 }, s('title', {}, it.name)));
       }
